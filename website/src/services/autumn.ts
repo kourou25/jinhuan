@@ -4,6 +4,12 @@ import { now } from '../lib/time'
 type Db = { prepare(q: string): any; batch(x: any[]): Promise<any> }
 type Env = { DB: any; ADMIN_USER_IDS?: string }
 
+export const AUTUMN_IMAGE_TAGS = ['死如秋叶', '生如夏花'] as const
+export const AUTUMN_IMAGE_TAG_SQL = "tag IN (" + AUTUMN_IMAGE_TAGS.map((tag) => `'${tag}'`).join(',') + ')'
+export const autumnImageTagged = (memeIdSql: string) =>
+  `EXISTS (SELECT 1 FROM meme_tags WHERE meme_id=${memeIdSql} AND ${AUTUMN_IMAGE_TAG_SQL})`
+export const isAutumnImageTag = (tag: string): boolean => AUTUMN_IMAGE_TAGS.some((value) => tag === value)
+
 // ---------- 好久不见（表名沿用 autumn_memorial） ----------
 const DAY = 86400
 export type MemorialConfig = { peak: number; score: number }

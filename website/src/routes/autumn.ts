@@ -11,7 +11,8 @@ import { ensureCoinWallet } from '../farm/coin-packets'
 import { prepareMedia, mediaKeys, type Media } from '../services/content-media'
 import { commitUploadContent, storeUpload } from '../services/upload-operations'
 import { scrubMedia } from '../services/media-meta'
-import { bjDay, ensureMemorial, memorialConfig, MEMORIAL_IDLE_DAYS, MEMORIAL_WHERE, sniffAutumnImage } from '../services/autumn'
+import { AUTUMN_IMAGE_TAG_SQL, AUTUMN_IMAGE_TAGS, isAutumnImageTag, bjDay, ensureMemorial, memorialConfig, MEMORIAL_IDLE_DAYS, MEMORIAL_WHERE, sniffAutumnImage } from '../services/autumn'
+import { seesCircle } from '../services/circle-tag'
 
 export const autumn = new Hono<Ctx>()
 autumn.use('/api/autumn/*', async (c, next) => {
@@ -36,7 +37,35 @@ autumn.get('/api/autumn/home', async (c) => {
   const u = needUser(c), db = c.env.DB
   const opt = await db.prepare('SELECT 1 FROM autumn_opt_out WHERE user_id=?').bind(u.id).first()
   const fresh = await db.prepare('SELECT COUNT(*) n FROM autumn_gifts WHERE recipient_id=? AND seen_at IS NULL AND hidden=0').bind(u.id).first<{ n: number }>()
-  return c.json({ fresh_gifts: fresh!.n, boards: [['miss', '好久不见'], ...BOARDS.map((b) => [b.key, b.label])], opt_out: !!opt, owner: isOwner(c, u) })
+  return c.json({ fresh_gifts: fresh!.n, boards: [['miss', '好久不见'], ...BOARDS.map((b) => [b.key, b.label]), ['tagged', '标签图片']], image_tags: AUTUMN_IMAGE_TAGS, opt_out: !!opt, owner: isOwner(c, u) })
+})
+
+// 只从图廊收录，保留原帖地址。每帖只取一张图片做封面，不把视频封面当作图片。
+autumn.get('/api/autumn/tagged', async (c) => {
+  const u = needUser(c), tag = c.req.query('tag') || '', before = c.req.query('before')
+  if (tag && !isAutumnImageTag(tag)) fail(400, '标签无效')
+  const cursor = before === undefined ? null : Number(before)
+  if (cursor !== null && (!Number.isSafeInteger(cursor) || cursor <= 0)) fail(400, '分页位置无效')
+  const circle = await seesCircle(c.env, u)
+  const pageSize = 24
+  const { results } = await c.env.DB.prepare(`WITH tagged AS (
+    SELECT m.id, m.title, m.created_at,
+      (SELECT json_group_array(tag) FROM meme_tags WHERE meme_id=m.id AND ${AUTUMN_IMAGE_TAG_SQL}) AS tags,
+      CASE WHEN json_valid(m.gallery) AND length(m.gallery)>0 THEN (
+        SELECT COALESCE(NULLIF(json_extract(j.value,'$.t'),''), json_extract(j.value,'$.u'))
+        FROM json_each(m.gallery) j WHERE j.type='object'
+          AND COALESCE(json_extract(j.value,'$.k'),'') NOT IN ('v','f')
+          AND NULLIF(json_extract(j.value,'$.u'),'') IS NOT NULL ORDER BY j.key LIMIT 1
+      ) ELSE COALESCE(NULLIF(m.thumb_url,''), CASE WHEN m.image_key IS NOT NULL THEN '/img/'||m.image_key ELSE m.image_url END) END AS image
+    FROM memes m
+    WHERE m.hidden=0 AND m.id IN (SELECT meme_id FROM meme_tags WHERE ${tag ? 'tag=?' : AUTUMN_IMAGE_TAG_SQL})
+      ${cursor === null ? '' : 'AND m.id < ?'}
+      ${circle ? '' : "AND NOT EXISTS (SELECT 1 FROM meme_tags ct WHERE ct.meme_id=m.id AND (lower(ct.tag) LIKE '%！xx%' OR lower(ct.tag) LIKE '%!xx%'))"}
+  ) SELECT * FROM tagged WHERE image<>'' ORDER BY id DESC LIMIT ?`)
+    .bind(...(tag ? [tag] : []), ...(cursor === null ? [] : [cursor]), pageSize + 1)
+    .all<{ id: number; title: string | null; created_at: number; tags: string; image: string }>()
+  const items = results.slice(0, pageSize).map((r) => ({ ...r, tags: JSON.parse(r.tags) as string[] }))
+  return c.json({ items, next: results.length > pageSize ? items.at(-1)!.id : null })
 })
 
 // ---------- 好久不见：想念很久没来的朋友 ----------

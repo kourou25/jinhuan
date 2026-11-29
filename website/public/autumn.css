@@ -82,8 +82,13 @@
 [data-theme="dark"] :is(.c-biz) { --cat: #e6a75c; } [data-theme="dark"] .c-love { --cat: #f0909f; } [data-theme="dark"] .c-study { --cat: #83c0de; } [data-theme="dark"] .c-life { --cat: #a5cf8c; } [data-theme="dark"] .c-res { --cat: #bfaef0; }
 .au-cover { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface-2); } .au-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .au-cover i { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border-radius: 10px; background: #000a; color: #fff; font: 12px/1.5 var(--font); }
-.veil { position: relative; overflow: hidden; } .veil img { filter: blur(26px) brightness(.85); transform: scale(1.1); } .veil::after { content: "点击查看"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 14px; text-shadow: 0 1px 4px #000a; }
-.au-cover.veil::after { content: ""; }
+.au-chips a.au-chip { display: inline-flex; align-items: center; }
+.au-tag-cover.masked img { filter: blur(28px) brightness(.7); transform: scale(1.15); }
+.au-tag-cover button { position: absolute; top: 8px; right: 8px; padding: 6px 12px; border: 0; border-radius: 8px; background: #000a; color: #fff; font: inherit; cursor: pointer; }
+.au-tag-cover.masked button { inset: 0; border-radius: 0; background: #0002; text-shadow: 0 1px 4px #000; }
+.au-tag-cover button:focus-visible { outline-offset: -3px; }
+.au-veil { position: relative; overflow: hidden; } .au-veil img { filter: blur(26px) brightness(.85); transform: scale(1.1); } .au-veil::after { content: "点击查看"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 14px; text-shadow: 0 1px 4px #000a; }
+.au-cover.au-veil::after { content: ""; }
 .au-card-main { display: flex; flex-direction: column; flex: 1; gap: 8px; padding: 16px 18px 14px; min-width: 0; }
 .au-cat { align-self: flex-start; color: var(--cat, var(--au)); font-size: 13px; font-weight: 600; padding-left: 10px; border-left: 3px solid currentColor; line-height: 1.2; }
 .au-card h2 { margin: 0; font: 700 18px/1.5 var(--serif); overflow-wrap: anywhere; } .au-card h2 a { color: inherit; }

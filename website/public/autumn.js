@@ -5,7 +5,7 @@ const FLAG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const plain = (t) => t.replace(/```[\s\S]*?```/g, '').replace(/^#{1,3}\s+/gm, '').replace(/^>\s?/gm, '').replace(/\*\*|~~|`/g, '').replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/^\s*[-*+]\s+/gm, '').replace(/\s+/g, ' ').trim()
 
 export async function mountAutumn(main, ctx) {
-  const { user, api, h, icon, navigate, toast, onLeave, richText, avatar, fmtTime, confirm } = ctx
+  const { user, api, h, icon, navigate, toast, onLeave, richText, avatar, fmtTime, confirm, memeImg } = ctx
   let left = false
   const dialogs = new Set()
   onLeave(() => { left = true; for (const d of dialogs) d.remove(); dialogs.clear() })
@@ -45,7 +45,65 @@ export async function mountAutumn(main, ctx) {
     const miss = createMiss({ body, home, api, h, icon, toast, onLeave, avatar, fmtTime, confirm, openDialog, fail, isLeft: () => left })
     return key === 'mine' ? miss.mine() : miss.wall()
   }
+  if (key === 'tagged') return sub ? notFound() : taggedPictures()
   return board()
+
+  function taggedPictures() {
+    const tags = home.image_tags || []
+    const selected = new URLSearchParams(location.search).get('tag')
+    const tag = tags.includes(selected) ? selected : ''
+    const grid = h('div', { class: 'au-grid' })
+    const more = h('button', { class: 'btn btn-ghost au-more', type: 'button', hidden: true, onclick: () => load(next) }, '加载更多')
+    const status = h('p', { class: 'au-loading', role: 'status' })
+    let next = null
+    body.replaceChildren(
+      h('div', { class: 'au-bar' }, h('p', { class: 'au-intro' }, '收录其他板块带「死如秋叶」或「生如夏花」标签的图片帖。图片默认遮罩，可点开查看。')),
+      h('nav', { class: 'au-chips', 'aria-label': '按标签筛选' }, ['', ...tags].map((t) => h('a', {
+        class: 'au-chip' + (t === tag ? ' on' : ''), 'aria-current': t === tag ? 'page' : null,
+        href: '/autumn/tagged' + (t ? '?' + new URLSearchParams({ tag: t }) : ''), 'data-link': '',
+      }, t || '全部'))), grid, status, more)
+    return load(null)
+
+    async function load(before) {
+      more.disabled = true
+      status.hidden = false
+      status.textContent = '正在加载…'
+      const query = new URLSearchParams()
+      if (tag) query.set('tag', tag)
+      if (before) query.set('before', before)
+      try {
+        const data = await api('/autumn/tagged?' + query)
+        if (left) return
+        grid.append(...data.items.map(taggedCard))
+        next = data.next
+        more.hidden = !next
+        more.textContent = '加载更多'
+        status.hidden = grid.childElementCount > 0
+        status.textContent = status.hidden ? '' : '还没有带这个标签的图片帖。'
+      } catch (e) {
+        if (left) return
+        status.textContent = e.message
+        more.hidden = false
+        more.textContent = '重试'
+      } finally { more.disabled = false }
+    }
+
+    function taggedCard(p) {
+      const title = p.title || `图片帖 #${p.id}`
+      const cover = h('div', { class: 'au-cover au-tag-cover masked' }, memeImg(p.image, { loading: 'lazy' }))
+      const reveal = h('button', { type: 'button', 'aria-label': '显示图片：' + title, onclick: () => {
+        const masked = cover.classList.toggle('masked')
+        reveal.textContent = masked ? '点击查看图片' : '遮住图片'
+        reveal.setAttribute('aria-label', (masked ? '显示图片：' : '遮住图片：') + title)
+      } }, '点击查看图片')
+      cover.append(reveal)
+      return h('article', { class: 'au-card pic' }, cover,
+        h('div', { class: 'au-card-main' }, h('span', { class: 'au-cat' }, p.tags.map((t) => '#' + t).join(' ')),
+          h('h2', null, h('a', { href: `/m/${p.id}`, 'data-link': '' }, title)),
+          h('footer', null, h('span', { class: 'muted' }, fmtTime(p.created_at)), h('span', { class: 'grow' }),
+            h('a', { href: `/m/${p.id}`, 'data-link': '' }, '查看原帖'))))
+    }
+  }
 
   // ==================== 图文栏目 ====================
   async function board() {
@@ -112,7 +170,7 @@ export async function mountAutumn(main, ctx) {
     function card(p, lead) {
       const href = `${base}/p/${p.pid}`
       return h('article', { class: `au-card c-${p.category}${lead ? ' lead' : ''}${p.cover ? ' pic' : ''}` },
-        p.cover && h('a', { class: 'au-cover' + (strict ? ' veil' : ''), href, 'data-link': '', tabindex: '-1', 'aria-hidden': 'true' }, picture(p.cover), p.media_count > 1 && h('i', null, p.media_count + ' 图')),
+        p.cover && h('a', { class: 'au-cover' + (strict ? ' au-veil' : ''), href, 'data-link': '', tabindex: '-1', 'aria-hidden': 'true' }, picture(p.cover), p.media_count > 1 && h('i', null, p.media_count + ' 图')),
         h('div', { class: 'au-card-main' }, h('span', { class: 'au-cat' }, catName.get(p.category) || ''), h('h2', null, h('a', { href, 'data-link': '' }, p.title)), p.excerpt && h('p', { class: 'au-ex' }, plain(p.excerpt)),
           p.link_count > 0 && h('span', { class: 'au-res-n' }, icon('link', 'i tiny'), `${p.link_count} 个资源`),
           h('footer', null, who(p, 22), when(p), h('span', { class: 'grow' }), h('span', { class: 'au-n' }, icon('heart', 'i tiny'), p.likes), h('span', { class: 'au-n' }, icon('chat', 'i tiny'), p.comments))))
@@ -127,7 +185,7 @@ export async function mountAutumn(main, ctx) {
       like.onclick = async () => { like.disabled = true; try { Object.assign(p, await api(`${base}/posts/${pid}/like`, { method: 'PUT', body: { on: !p.liked } })); drawLike() } catch (e) { toast(e.message, 'err') } like.disabled = false }
       drawLike()
       const gallery = p.media.length > 0 && h('div', { class: 'au-pics n' + Math.min(p.media.length, 4) }, p.media.map((m, i) => {
-        const b = h('button', { type: 'button', class: strict ? 'veil' : '', 'aria-label': strict ? '点击显示图片' : '看大图', onclick: () => { if (b.classList.contains('veil')) { b.classList.remove('veil'); b.setAttribute('aria-label', '看大图') } else lightbox(p.media, i) } }, picture(m))
+        const b = h('button', { type: 'button', class: strict ? 'au-veil' : '', 'aria-label': strict ? '点击显示图片' : '看大图', onclick: () => { if (b.classList.contains('au-veil')) { b.classList.remove('au-veil'); b.setAttribute('aria-label', '看大图') } else lightbox(p.media, i) } }, picture(m))
         return b
       }))
       const comments = h('section', { class: 'au-comments', 'aria-label': '评论' })
@@ -274,7 +332,7 @@ export async function mountAutumn(main, ctx) {
         d.items.length ? d.items.map((r) => {
           const name = h('span', { class: 'au-mine' })
           return h('article', { class: 'au-rep' }, h('header', null, h('strong', null, r.reason), h('span', { class: 'muted' }, `${r.kind === 'post' ? '帖子' : '评论'} · 举报人 ${r.reporter} · ${fmtTime(r.at)}`), r.hidden && h('span', { class: 'au-op' }, '已先隐藏')),
-            r.note && h('p', null, '说明：', r.note), h('blockquote', null, h('b', null, r.title), h('p', null, r.body), r.media.length > 0 && h('div', { class: 'au-pics' }, r.media.map((m) => { const b = h('button', { type: 'button', class: 'veil', onclick: () => b.classList.remove('veil') }, picture(m)); return b }))),
+            r.note && h('p', null, '说明：', r.note), h('blockquote', null, h('b', null, r.title), h('p', null, r.body), r.media.length > 0 && h('div', { class: 'au-pics' }, r.media.map((m) => { const b = h('button', { type: 'button', class: 'au-veil', onclick: () => b.classList.remove('au-veil') }, picture(m)); return b }))),
             h('div', { class: 'row-end' }, r.anon && d.owner && h('button', { class: 'btn-text sm', type: 'button', onclick: async (e) => { if (!await confirm('查看这条匿名内容的作者？本次查看会留下记录。')) return; const b = e.target; try { const x = await api(`${base}/reports/${r.id}/reveal`, { method: 'POST', body: {} }); name.textContent = `作者：${x.name}（@${x.username}）`; b.remove() } catch (err) { toast(err.message, 'err') } } }, '查看匿名作者'), name, h('span', { class: 'grow' }),
               h('button', { class: 'btn btn-ghost sm', type: 'button', onclick: () => act(r, 'keep') }, '保留'), h('button', { class: 'btn btn-primary sm', type: 'button', onclick: async () => { if (await confirm('移除这条内容？不能恢复。')) act(r, 'remove') } }, '移除')))
         }) : h('div', { class: 'empty' }, h('div', { class: 'empty-title' }, '没有待处理的举报'))))

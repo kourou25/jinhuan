@@ -1401,13 +1401,15 @@ function cardMedia(m, { stack = false, priority = false } = {}) {
 // 一个设置管图廊、搜索、图集封面、群聊：hide 不出现（默认）/ blur 模糊，单张点开 / show 直接显示 / only 只看 NSFW（仍模糊）
 // 另有一键模糊（快捷键 B）：所有图都先模糊，和上面的选择叠加
 const CONTENT_MODES = [['hide', '隐藏敏感'], ['blur', '模糊显示'], ['show', '直接显示'], ['only', '只看 NSFW']]
+const AUTUMN_IMAGE_TAGS = ['死如秋叶', '生如夏花']
+const hasAutumnMask = (m) => !!m.autumn_mask || (m.tags || []).some((t) => AUTUMN_IMAGE_TAGS.includes(t))
 S.content = localStorage.getItem('content') || (localStorage.getItem('nsfw') === '0' ? 'hide' : localStorage.getItem('nsfw') === 'only' ? 'only'
   : localStorage.getItem('blur') === 'off' ? 'show' : 'hide')
 if (!CONTENT_MODES.some(([v]) => v === S.content)) S.content = 'hide'
 S.blurAll = localStorage.getItem('blur') === 'all'
 const isRisky = (m) => !!(m.sensitive ?? m.spoiler)
 const UNBLUR = new Set((() => { try { return JSON.parse(localStorage.getItem('unblur')) || [] } catch { return [] } })())
-const wantBlur = (m) => S.blurAll || (S.content !== 'show' && isRisky(m) && !UNBLUR.has(m.id))
+const wantBlur = (m) => S.blurAll || (!UNBLUR.has(m.id) && (hasAutumnMask(m) || (S.content !== 'show' && isRisky(m))))
 function setUnblur(m, on) {
   on ? UNBLUR.add(m.id) : UNBLUR.delete(m.id)
   localStorage.setItem('unblur', JSON.stringify([...UNBLUR].slice(-3000)))
@@ -1430,6 +1432,7 @@ function applyBlur(box) {
   box._onMask?.()
   box.querySelectorAll('video').forEach((video) => video.pause())
   const risky = isRisky(m)
+  const themed = hasAutumnMask(m)
   const veil = h('button', { class: 'veil', type: 'button', onclick: (e) => {
     e.stopPropagation()
     // 设置成「点开看大图」：页面上一直盖着，只在大图里看
@@ -1438,8 +1441,9 @@ function applyBlur(box) {
     const card = box.closest('.card[data-id],.im-msg[data-id],.ld-post[data-id]')
     if (card) reobserveSeen(card)
   } },
-    h('strong', null, risky ? 'NSFW' : '一键模糊'),
-    h('span', { class: 'veil-why' }, !risky ? '一键模糊已开，所有图都先模糊（按 B 关闭）'
+    h('strong', null, themed ? '图片已遮罩' : risky ? 'NSFW' : '一键模糊'),
+    h('span', { class: 'veil-why' }, themed ? `带有 ${(m.tags || []).filter((t) => AUTUMN_IMAGE_TAGS.includes(t)).map((t) => '#' + t).join(' ') || '秋叶板块'} 标签`
+      : !risky ? '一键模糊已开，所有图都先模糊（按 B 关闭）'
       : m.spoiler ? '发布者标了「慎点」' : `带有 ${(m.tags || []).filter((t) => S.nsfwTags.includes(t)).map((t) => '#' + t).join(' ') || '敏感'} 标签`),
     h('span', null, maskTap() === 'view' && !box.classList.contains('social-post') ? '点一下打开大图看（页面上一直盖着）' : '点一下查看，再点遮住恢复'))
   const cover = h('button', { class: 'recover', type: 'button', title: '重新遮住（直接点图也行）', onclick: (e) => {
@@ -1464,10 +1468,10 @@ const refreshBlur = () => {
   document.documentElement.toggleAttribute('data-blur-all', S.blurAll)
   document.querySelectorAll('[data-blur]').forEach(applyBlur)
   FISH?.pip?.document.querySelectorAll('[data-blur]').forEach(applyBlur)
-  document.querySelectorAll('[data-risky]').forEach((el) => el.classList.toggle('blur', S.blurAll || (S.content !== 'show' && el.dataset.risky === '1')))
+  document.querySelectorAll('[data-risky]').forEach((el) => el.classList.toggle('blur', S.blurAll || el.dataset.autumnMask === '1' || (S.content !== 'show' && el.dataset.risky === '1')))
 }
 // 小缩略图（图集封面、锚点、我的）用：data-risky 标记，随设置刷新
-const thumbBlur = (cls, risky) => ({ 'data-risky': risky ? '1' : '0', class: cls + (S.blurAll || (S.content !== 'show' && risky) ? ' blur' : '') })
+const thumbBlur = (cls, risky, autumnMask = false) => ({ 'data-risky': risky ? '1' : '0', 'data-autumn-mask': autumnMask ? '1' : '0', class: cls + (S.blurAll || autumnMask || (S.content !== 'show' && risky) ? ' blur' : '') })
 
 function setContent(mode) {
   const before = nsfwParam().nsfw
@@ -2446,7 +2450,7 @@ function moreMenu(m, anchor, key) {
     item('复制链接', 'copy', () => copyText(url)),
     S.me && item('转发到群聊', 'chat', () => forwardMeme(m, anchor)),
     m.image && item('打开原图', 'image', () => open(m.image, '_blank', 'noopener')),
-    isRisky(m) && (UNBLUR.has(m.id) ? item('这帖恢复模糊', 'eyeOff', () => setUnblur(m, false)) : item('这帖不再模糊（只对我）', 'eye', () => setUnblur(m, true))),
+    (isRisky(m) || hasAutumnMask(m)) && (UNBLUR.has(m.id) ? item('这帖恢复模糊', 'eyeOff', () => setUnblur(m, false)) : item('这帖不再模糊（只对我）', 'eye', () => setUnblur(m, true))),
     m.can_manage && m.spoiler && item('取消「慎点」（所有人都不再默认模糊）', 'eye', async () => {
       try {
         const r = await api(`/memes/${m.id}`, { method: 'PATCH', body: { spoiler: false } })
@@ -3984,7 +3988,7 @@ function anchorsMenu(anchor) {
         const lb = dayLabel(a.day)
         return h('div', { class: 'anchor-row' },
           h('a', { class: 'anchor-go', href: `/?from=${a.day}&focus=${a.id}`, 'data-link': '', onclick: closePop },
-            h('span', thumbBlur('anchor-thumb', a.spoiler), memeImg(a.thumb, { loading: 'lazy' })),
+            h('span', thumbBlur('anchor-thumb', a.spoiler, a.autumn_mask), memeImg(a.thumb, { loading: 'lazy' })),
             h('span', { class: 'anchor-text' }, h('strong', null, a.note || a.title || '没写备注'), h('span', { class: 'muted' }, `${lb.main} ${lb.sub} 的图`))),
           h('button', { class: 'btn-icon ghost sm', title: '删除锚点', 'aria-label': '删除锚点', onclick: async () => { await removeAnchor(a.id); closePop(); anchorsMenu(anchor) } }, icon('close')))
       }))
@@ -4061,7 +4065,7 @@ async function renderSeries() {
     list.removeAttribute('aria-hidden')
     list.replaceChildren(...rows.map((s) => h('a', { class: 'series-card', href: `/s/${encodeURIComponent(s.name)}${params.size ? '?' + params : ''}`, 'data-link': '' },
       h('div', { class: 'covers n' + Math.min(4, s.covers.length) },
-        s.covers.map((c) => h('div', thumbBlur('cv', c.spoiler), memeImg(c.src, { loading: 'lazy', alt: '' })))),
+        s.covers.map((c) => h('div', thumbBlur('cv', c.spoiler, c.autumn_mask), memeImg(c.src, { loading: 'lazy', alt: '' })))),
       h('div', { class: 'series-body' },
         h('strong', null, s.name),
         s.desc && h('span', { class: 'series-desc' }, s.desc),
@@ -4751,7 +4755,7 @@ async function renderPuzzles() {
     const st = h('div', { class: 'pcard-stats' }, stats(m))
     onPageLeave(watchItem(m.id, (x) => st.replaceChildren(...stats(x))))
     return h('a', { class: 'pcard' + (open ? '' : ' done'), href: `/m/${m.id}`, 'data-link': '' },
-      h('div', thumbBlur('pcard-media', m.sensitive ?? m.spoiler), memeImg(m.thumb || m.image, { loading: 'lazy', alt: '' })),
+      h('div', thumbBlur('pcard-media', m.sensitive ?? m.spoiler, hasAutumnMask(m)), memeImg(m.thumb || m.image, { loading: 'lazy', alt: '' })),
       h('div', { class: 'pcard-body' },
         h('div', { class: 'pcard-top' }, statusPill(pz.status), h('span', { class: 'reward-tag' }, r.emoji, ' ', r.label)),
         h('div', { class: 'pcard-title' }, puzzleName(m)),
@@ -4934,7 +4938,7 @@ function meRow(raw) {
     const author=x.author_nick||x.author_name||'佚名'
     row.classList.toggle('undone', undone)
     row.replaceChildren(
-      h('a', { ...thumbBlur('me-thumb', x.sensitive ?? x.spoiler), href, 'data-link': '', 'aria-label':'查看'+(x.title||'帖子') }, x.thumb||x.image?memeImg(x.thumb || x.image, { loading: 'lazy' }):h('span',{class:'me-text-thumb'},icon(x.kind==='text'?'quote':'image'),x.kind==='text'?'文字':'内容'),
+      h('a', { ...thumbBlur('me-thumb', x.sensitive ?? x.spoiler, hasAutumnMask(x)), href, 'data-link': '', 'aria-label':'查看'+(x.title||'帖子') }, x.thumb||x.image?memeImg(x.thumb || x.image, { loading: 'lazy' }):h('span',{class:'me-text-thumb'},icon(x.kind==='text'?'quote':'image'),x.kind==='text'?'文字':'内容'),
         x.image_count > 1 && h('span', { class: 'n' }, x.image_count)),
       h('div', { class: 'me-main' },
         h('a', { class: 'me-title', href, 'data-link': '' }, x.title || x.text || '无题'),
@@ -6120,7 +6124,7 @@ function openTextCompose() {
   focusEditorOnOpen(content, panel)
 }
 
-const TAG_PRESETS = ['梗图', 'meme', '段子', 'NSFW', '打码', '番号', '短文', '吃瓜', '鸡汤']
+const TAG_PRESETS = ['梗图', 'meme', '段子', 'NSFW', '打码', '番号', '短文', '吃瓜', '鸡汤', ...AUTUMN_IMAGE_TAGS]
 const TAG_MAX = 5
 // 站里已有的标签（标签栏那些），发帖、转帖都能直接点
 let ALL_TAGS = null
@@ -6165,7 +6169,8 @@ function tagPicker(initial = []) {
       ...sel.filter((x) => !TAG_PRESETS.includes(x) && !extra.includes(x)).map((x) => chip(x, true)),
       h('button', { class: 'chip' + (custom.hidden ? '' : ' on'), type: 'button', 'aria-expanded': custom.hidden ? 'false' : 'true',
         onclick: () => { custom.hidden = !custom.hidden; if (!custom.hidden) custom.focus() } }, icon('plus', 'i tiny'), '自定义'))
-    note.textContent = `${sel.length} / ${TAG_MAX}` + (isNsfw() ? ' · 带 NSFW / 番号 标签的图默认会模糊' : '')
+    note.textContent = `${sel.length} / ${TAG_MAX}` + (sel.some((t) => AUTUMN_IMAGE_TAGS.includes(t)) ? ' · 图片默认遮罩，并收录到「死如秋叶 → 标签图片」'
+      : isNsfw() ? ' · 带 NSFW / 番号 标签的图默认会模糊' : '')
   }
   draw()
   return { el: h('div', { class: 'tag-picker' }, row, custom, note), value: () => sel.join(' ') }
@@ -13197,9 +13202,9 @@ async function renderAutumnRoute(){
   if(!S.me||document.documentElement.hasAttribute('data-newbie')){main.replaceChildren(emptyState('这里什么都没有','页面不存在',goHomeBtn('回首页')));return}
   let left=false;onPageLeave(()=>{left=true});main.replaceChildren(loadingBox())
   try{
-    if(!document.getElementById('autumn-styles'))document.head.append(h('link',{id:'autumn-styles',rel:'stylesheet',href:'/autumn.css?v=472f7fbf'}))
-    const {mountAutumn}=await import('/autumn.js?v=472f7fbf');if(left)return
-    await mountAutumn(main,{user:S.me,api,h,icon,onLeave:onPageLeave,navigate,toast,richText,avatar,fmtTime,confirm:window.siteConfirm})
+    if(!document.getElementById('autumn-styles'))document.head.append(h('link',{id:'autumn-styles',rel:'stylesheet',href:'/autumn.css?v=8ebbc908'}))
+    const {mountAutumn}=await import('/autumn.js?v=8af1e63b');if(left)return
+    await mountAutumn(main,{user:S.me,api,h,icon,onLeave:onPageLeave,navigate,toast,richText,avatar,fmtTime,confirm:window.siteConfirm,memeImg})
   }catch(e){if(!left)main.replaceChildren(emptyState('死如秋叶暂时打不开',e.message,h('button',{class:'btn',onclick:renderAutumnRoute},'重试')))}
 }
 async function renderDouRoute(){

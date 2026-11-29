@@ -87,7 +87,7 @@ import { settleRewards as settleBottleRewards } from '../services/bottle-money'
 import { sweepPending as sweepBottleAi } from '../services/bottle-ai'
 import { cleanMiniUploads as cleanBottleMiniUploads } from '../services/bottle-media'
 import { scrubMedia, MediaMetaError } from '../services/media-meta'
-import { buildMemorial } from '../services/autumn'
+import { autumnImageTagged, buildMemorial, isAutumnImageTag } from '../services/autumn'
 import { autumn } from '../routes/autumn'
 import { dou } from '../routes/dou'
 import { runDouAuto } from '../services/dou'
@@ -10544,6 +10544,7 @@ async function decorate(c, rows, full = false) {
 		const mine = new Set((gMyReact.get(m.id) ?? []).map((r) => r.emoji));
 		const counts = new Map((gReact.get(m.id) ?? []).map((r) => [r.emoji, r.n]));
 		const mr = myReply.get(m.id) ?? null;
+		const tags = (gTag.get(m.id) ?? []).map((r) => r.tag);
 		return {
 			...card(m),
 			reactions: [...counts].map(([e, n]) => ({
@@ -10551,8 +10552,9 @@ async function decorate(c, rows, full = false) {
 				count: n,
 				mine: mine.has(e)
 			})).sort((a, b) => b.count - a.count),
-			tags: (gTag.get(m.id) ?? []).map((r) => r.tag),
-			sensitive: !!m.spoiler || (gTag.get(m.id) ?? []).some((r) => SENSITIVE_TAGS.includes(r.tag)),
+			tags,
+			autumn_mask: tags.some(isAutumnImageTag),
+			sensitive: !!m.spoiler || tags.some((tag) => SENSITIVE_TAGS.includes(tag)),
 			replies: (gReply.get(m.id) ?? []).map((r) => ({
 				text: r.text,
 				count: r.n,
@@ -10811,10 +10813,10 @@ async function seriesList(c, f) {
 	const filter = f.where.join(" AND ");
 	const [groups, covers] = await Promise.all([c.env.DB.prepare(`SELECT series AS name, COUNT(*) AS n, MIN(created_at) AS first_at, MAX(created_at) AS last_at,
          SUM(ld_likes + like_count) AS likes
-       FROM memes m WHERE series IS NOT NULL AND ${filter} GROUP BY series ORDER BY last_at DESC`).bind(...f.args).all(), c.env.DB.prepare(`SELECT series, thumb_url, image_url, image_key, nsfw, title FROM (
+       FROM memes m WHERE series IS NOT NULL AND ${filter} GROUP BY series ORDER BY last_at DESC`).bind(...f.args).all(), c.env.DB.prepare(`SELECT series, thumb_url, image_url, image_key, nsfw, title, ${autumnImageTagged('cover.id')} AS autumn_mask FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY series ORDER BY nsfw ASC, ld_likes + like_count DESC, id) AS rk
          FROM memes m WHERE series IS NOT NULL AND ${filter})
-       WHERE rk <= 4`).bind(...f.args).all()]);
+       AS cover WHERE rk <= 4`).bind(...f.args).all()]);
 	return groups.results.map((g) => {
 		const cv = covers.results.filter((r) => r.series === g.name);
 		return {
@@ -10822,7 +10824,8 @@ async function seriesList(c, f) {
 			desc: cv.map((r) => (r.title ?? "").trim()).filter(Boolean).slice(0, 3).join(" / ").slice(0, 60),
 			covers: cv.map((r) => ({
 				src: r.thumb_url ?? imageOf(r),
-				spoiler: !!r.nsfw
+				spoiler: !!r.nsfw,
+				autumn_mask: !!r.autumn_mask
 			}))
 		};
 	});
@@ -11511,6 +11514,7 @@ app.post("/api/views", async (c) => {
 });
 var anchorList = async (c, uid) => {
 	const { results } = await c.env.DB.prepare(`SELECT a.meme_id AS id, a.note, a.created_at AS at, m.title, m.thumb_url, m.image_url, m.image_key, m.spoiler,
+       ${autumnImageTagged('m.id')} AS autumn_mask,
        m.created_at AS meme_at, ${DAY_SQL} AS day
      FROM anchors a JOIN memes m ON m.id = a.meme_id AND m.hidden = 0
      WHERE a.user_id = ? ORDER BY a.created_at DESC`).bind(uid).all();
@@ -14147,13 +14151,13 @@ async function withMeta(c, meta) {
 	} }));
 }
 app.get("/m/:id{[0-9]+}", async (c) => {
-	const m = await c.env.DB.prepare(`SELECT ${MEME_COLS} FROM ${MEME_FROM} WHERE m.id = ? AND m.hidden = 0${guestGalleryWhere(c)}`).bind(Number(c.req.param("id"))).first();
+	const m = await c.env.DB.prepare(`SELECT ${MEME_COLS}, ${autumnImageTagged('m.id')} AS autumn_mask FROM ${MEME_FROM} WHERE m.id = ? AND m.hidden = 0${guestGalleryWhere(c)}`).bind(Number(c.req.param("id"))).first();
 	if (!m) return withMeta(c, {
 		title: "这张梗图不存在",
 		desc: SITE_DESC
 	});
 	const item = card(m);
-	const risky = !!m.nsfw || !!m.spoiler;
+	const risky = !!m.nsfw || !!m.spoiler || !!m.autumn_mask;
 	return withMeta(c, {
 		title: m.title || snippet(m.content ?? "", 40) || `第 ${m.id} 张梗图`,
 		desc: snippet(m.content ?? "", 120) || `${m.author_name ?? "佚名"} 分享的梗图`,
@@ -14168,7 +14172,7 @@ app.get("/s/:name", async (c) => {
 	const name = c.req.param("name");
 	const r = await c.env.DB.prepare(`SELECT COUNT(*) AS n, MAX(created_at) AS last_at,
        (SELECT COALESCE(thumb_url, CASE WHEN image_key IS NOT NULL THEN '/img/' || image_key ELSE image_url END)
-        FROM memes WHERE series = ?1 AND hidden = 0 AND nsfw = 0 ORDER BY ld_likes + like_count DESC, id LIMIT 1) AS cover
+		FROM memes m WHERE series = ?1 AND hidden = 0 AND nsfw = 0 AND NOT ${autumnImageTagged('m.id')} ORDER BY ld_likes + like_count DESC, id LIMIT 1) AS cover
      FROM memes WHERE series = ?1 AND hidden = 0`).bind(name).first();
 	return withMeta(c, {
 		title: name + " · 图集",
