@@ -2113,3 +2113,5 @@ html[data-skin] .site-notice { display: none; }
 .mainnav .nav-bottle svg { width: 32px; height: 32px; flex: none; }
 .notif-bottle { width: 32px; height: 32px; }
 @media(max-width:640px) { .mobile-nav a[data-nav="bottles"] > span .i { width: 24px; height: 24px; } .mobile-nav a[data-nav="bottles"] { color: var(--text-2); } .mobile-nav a[data-nav="bottles"].on { color: var(--text); } }
+
+.autumn-tag-picker{display:grid;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px}.autumn-tag-picker[hidden]{display:none}.autumn-tag-picker p{margin:0}.autumn-tag-picker summary{cursor:pointer;font-size:13px;color:var(--primary)}.autumn-tag-picker details[open]>p{margin:7px 0}.autumn-tag-apply,.autumn-tag-mine>div{display:flex;align-items:center;gap:6px;justify-content:space-between}.autumn-tag-apply>input{min-width:0;flex:1}.autumn-tag-apply>button{flex:none}.autumn-tag-mine{margin-top:6px}.au-subtag{width:auto;max-width:100%;margin-bottom:8px}.au-subtag-links:empty{display:none}

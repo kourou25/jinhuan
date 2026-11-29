@@ -89,6 +89,9 @@ import { cleanMiniUploads as cleanBottleMiniUploads } from '../services/bottle-m
 import { scrubMedia, MediaMetaError } from '../services/media-meta'
 import { autumnImageTagged, buildMemorial, isAutumnImageTag } from '../services/autumn'
 import { autumn } from '../routes/autumn'
+import { chatPolls } from '../routes/chat-polls'
+import { chatRollcalls } from '../routes/chat-rollcalls'
+import { autumnTagListSql, hasAutumnParent, settleAutumnTags, validateAutumnTags } from '../services/autumn-tags'
 import { dou } from '../routes/dou'
 import { runDouAuto } from '../services/dou'
 import { botCommandInsert, deliverBotEvent, pruneBotEvents, runBotDeliveries } from '../services/chat-bots'
@@ -10436,7 +10439,7 @@ app.get("/api/authors", async (c) => {
   `).bind(q, like, like).all();
 	return c.json({ authors: results });
 });
-var MEME_COLS = `m.*, u.avatar AS author_avatar, u.deco AS author_deco, COALESCE(u.nick,u.name) AS author_nick, u.fancy AS author_fancy, u.trust_level AS author_tl, u.is_admin AS author_admin, (SELECT z.id FROM puzzles z WHERE z.meme_id = m.id) AS puzzle_id`;
+var MEME_COLS = `m.*, ${autumnTagListSql('m.autumn_tag_ids')} AS autumn_tags, u.avatar AS author_avatar, u.deco AS author_deco, COALESCE(u.nick,u.name) AS author_nick, u.fancy AS author_fancy, u.trust_level AS author_tl, u.is_admin AS author_admin, (SELECT z.id FROM puzzles z WHERE z.meme_id = m.id) AS puzzle_id`;
 var MEME_FROM = `memes m LEFT JOIN users u ON u.id = m.author_id`;
 var galleryOf = (m) => {
 	if (m.gallery) try {
@@ -10553,7 +10556,8 @@ async function decorate(c, rows, full = false) {
 				mine: mine.has(e)
 			})).sort((a, b) => b.count - a.count),
 			tags,
-			autumn_mask: tags.some(isAutumnImageTag),
+			autumn_mask: hasAutumnParent(tags),
+			autumn_tags: hasAutumnParent(tags) && m.autumn_tags ? JSON.parse(m.autumn_tags) : [],
 			sensitive: !!m.spoiler || tags.some((tag) => SENSITIVE_TAGS.includes(tag)),
 			replies: (gReply.get(m.id) ?? []).map((r) => ({
 				text: r.text,
@@ -10994,8 +10998,8 @@ async function insertMeme(c, u, p, uploadKeys = [], fromChat) {
 	const first = p.items[0];
 	const gallery = p.items.length > 1 || first?.p || first?.o ? JSON.stringify(p.items.map(toGallery)) : null;
 	const layout = p.items.length > 1 && p.layout !== "grid" ? "carousel" : "grid";
-	const insert = c.env.DB.prepare(`INSERT INTO memes (title, content, image_key, width, height, gallery, layout, spoiler, author_id, author_name, kind, created_at, ai_off)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(p.title, p.content, first ? first.p ?? first.k : null, first?.w ?? null, first?.h ?? null, gallery, layout, p.spoiler ? 1 : 0, u.id, u.username, p.kind, now(), p.ai_off ? 1 : 0);
+	const insert = c.env.DB.prepare(`INSERT INTO memes (title, content, image_key, width, height, gallery, layout, spoiler, author_id, author_name, kind, created_at, ai_off, autumn_tag_ids)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(p.title, p.content, first ? first.p ?? first.k : null, first?.w ?? null, first?.h ?? null, gallery, layout, p.spoiler ? 1 : 0, u.id, u.username, p.kind, now(), p.ai_off ? 1 : 0, p.autumnTagIds ?? '[]');
 	if ((p.spoiler || p.items.some((x) => x.o)) && !p.tags.includes(MASK_TAG)) p.tags = [...p.tags, MASK_TAG];
 	const statements = [];
 	if (fromChat) {
@@ -11024,6 +11028,7 @@ app.post("/api/memes", async (c) => {
 	if ((c.req.header("content-type") ?? "").includes("application/json")) {
 		f = await jsonBody(c);
 		if (f.share_url !== void 0) {
+			const tags = parseTags(f.tags), autumnTagIds = await validateAutumnTags(c.env.DB, f.autumn_tag_ids, hasAutumnParent(tags));
 			const link = postShareLink(f.share_url);
 			if (Array.isArray(f.items) && f.items.length) fail(400, "分享链接与上传文件请分别发布");
 			const data = await cachedSocialPreview(c, u, link);
@@ -11031,15 +11036,14 @@ app.post("/api/memes", async (c) => {
 			const gallery = socialPostGallery(data), content = String(f.content ?? socialCaption(data.description)).trim().slice(0, TEXT_MAX), title = String(f.title ?? "").trim().slice(0, 80);
 			if (!content && !gallery.length && !title && !data.embed) fail(400, "内容为空，尚未发布");
 			const at = now(), out = await c.env.DB.batch([
-				c.env.DB.prepare(`INSERT INTO memes(title,content,image_url,width,height,gallery,source_url,author_id,author_name,kind,spoiler,created_at,ai_off)
-          SELECT ?,?,?,?,?,?,?,?,?,?,?,?,1 WHERE NOT EXISTS(SELECT 1 FROM memes WHERE author_id=? AND source_url=? AND created_at>? AND hidden=0)`).bind(title, content, gallery[0]?.u || null, gallery[0]?.w || null, gallery[0]?.h || null, gallery.length ? JSON.stringify(gallery) : null, link.url, u.id, u.username, gallery.length ? "image" : "text", data.sensitive || f.spoiler === true ? 1 : 0, at, u.id, link.url, at - 600),
+				c.env.DB.prepare(`INSERT INTO memes(title,content,image_url,width,height,gallery,source_url,author_id,author_name,kind,spoiler,created_at,ai_off,autumn_tag_ids)
+          SELECT ?,?,?,?,?,?,?,?,?,?,?,?,1,? WHERE NOT EXISTS(SELECT 1 FROM memes WHERE author_id=? AND source_url=? AND created_at>? AND hidden=0)`).bind(title, content, gallery[0]?.u || null, gallery[0]?.w || null, gallery[0]?.h || null, gallery.length ? JSON.stringify(gallery) : null, link.url, u.id, u.username, gallery.length ? "image" : "text", data.sensitive || f.spoiler === true ? 1 : 0, at, autumnTagIds, u.id, link.url, at - 600),
 				c.env.DB.prepare("UPDATE memes SET image_url=replace(image_url,'__MEME_ID__',id),gallery=replace(gallery,'__MEME_ID__',id) WHERE id=last_insert_rowid() AND changes()=1"),
 				c.env.DB.prepare("SELECT id FROM memes WHERE author_id=? AND source_url=? AND created_at>? AND hidden=0 ORDER BY id DESC LIMIT 1").bind(u.id, link.url, at - 600)
 			]);
 			const id = Number(out[2].results[0]?.id);
 			if (!id) fail(409, "发布状态已变化，请重试");
 			if (out[0].meta.changes) {
-				const tags = parseTags(f.tags);
 				if (tags.length) await c.env.DB.batch(tags.map((tag) => c.env.DB.prepare("INSERT OR IGNORE INTO meme_tags VALUES (?,?)").bind(id, tag)));
 			}
 			c.executionCtx.waitUntil(settleContentRewards(c.env.DB, now(), {
@@ -11095,13 +11099,15 @@ app.post("/api/memes", async (c) => {
 	const title = String(f.title ?? "").trim().slice(0, 80);
 	const content = String(f.content ?? "").trim().slice(0, kind === "text" ? TEXT_MAX : 2e3);
 	if (kind === "text" && !title && !content) fail(400, "写点什么吧");
+	const tags = parseTags(f.tags);
+	const autumnTagIds = await validateAutumnTags(c.env.DB, f.autumn_tag_ids, hasAutumnParent(tags));
 	const id = await insertMeme(c, u, {
 		title,
 		content,
 		items,
 		kind,
 		spoiler: f.spoiler === "1" || f.spoiler === true,
-		tags: parseTags(f.tags),
+		tags, autumnTagIds,
 		layout: f.layout,
 		ai_off: f.ai_off === true || f.ai_off === "1"
 	}, mediaKeys(items));
@@ -11163,10 +11169,15 @@ app.patch("/api/memes/:id", async (c) => {
 		]).map(r2).filter((x) => !!x && !keep.has(x)))];
 	}
 	if (f.layout !== void 0) set("layout", f.layout === "grid" ? "grid" : "carousel");
+	const nextTags = f.tags === void 0 ? null : parseTags(f.tags);
+	if (f.autumn_tag_ids !== void 0) {
+		const parent = nextTags ?? (await db.prepare("SELECT tag FROM meme_tags WHERE meme_id=?").bind(id).all()).results.map(r=>r.tag);
+		set("autumn_tag_ids", await validateAutumnTags(db, f.autumn_tag_ids, hasAutumnParent(parent)));
+	} else if (nextTags && !hasAutumnParent(nextTags)) set("autumn_tag_ids", "[]");
 	const stmts = sets.length ? [db.prepare(`UPDATE memes SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id)] : [];
 	if (f.tags !== void 0) {
 		stmts.push(db.prepare("DELETE FROM meme_tags WHERE meme_id = ?").bind(id));
-		for (const t of parseTags(f.tags)) stmts.push(db.prepare("INSERT OR IGNORE INTO meme_tags VALUES (?, ?)").bind(id, t));
+		for (const t of nextTags) stmts.push(db.prepare("INSERT OR IGNORE INTO meme_tags VALUES (?, ?)").bind(id, t));
 	}
 	if (f.tags !== void 0 || f.spoiler !== void 0 || newList) {
 		const masked = (f.spoiler !== void 0 ? f.spoiler === true || f.spoiler === "1" : !!m.spoiler) || (newList ?? galleryOf(m)).some((g) => g.o);
@@ -11710,6 +11721,11 @@ app.post("/api/admin/badges/settle", async (c) => {
 	});
 });
 var NOTIF_PARTS = {
+	chat_poll: `SELECT 'chat_poll' AS kind,m.id AS meme_id,p.group_id AS gid,0 AS user_id,p.question AS val,p.created_at AS at
+	 FROM chat_poll_recipients r JOIN chat_polls p ON p.id=r.poll_id JOIN chat_messages m ON m.system_kind='chat_poll' AND m.system_ref=p.id
+	 JOIN chat_members cm ON cm.group_id=p.group_id AND cm.user_id=r.user_id
+	 WHERE r.user_id=?1 AND p.created_at>?2 AND m.deleted=0 AND m.created_at>=cm.joined_at AND m.id>=${CHAT_HISTORY_FLOOR}
+	 AND NOT EXISTS(SELECT 1 FROM chat_bans WHERE group_id=p.group_id AND user_id=?1)`,
 	release: `SELECT 'release' AS kind,r.id AS meme_id,-3 AS gid,0 AS user_id,r.body AS val,r.created_at AS at FROM site_release_notices r WHERE r.active=1 AND r.created_at>?2 AND ?1 IS NOT NULL`,
 	farm_conflict: `SELECT 'farm_conflict' AS kind,e.id AS meme_id,-2 AS gid,e.actor_id AS user_id,e.body AS val,e.created_at AS at FROM farm_conflict_events e WHERE e.user_id=?1 AND e.created_at>?2`,
 	packet: `SELECT 'packet' AS kind,m.id AS meme_id,m.group_id AS gid,p.owner_id AS user_id,e.body AS val,e.created_at AS at FROM packet_events e
@@ -11773,6 +11789,7 @@ var NOTIF_RECENT_INDEX = {
 	comment: ["comments c", "idx_comments_recent"]
 };
 var NOTIF_DEFAULT = {
+	chat_poll: true,
 	like: true,
 	emoji: true,
 	reply: true,
@@ -11857,6 +11874,7 @@ async function notifsList(c, u) {
 	const read = u.notif_read ?? 0;
 	const since = now() - 2592e3;
 	const prefs = notifPrefs(u);
+	prefs.chat_poll = true; // Mandatory one-time group todo, separate from optional push preferences.
 	prefs.release = prefs.release && c.req.query("system") === "1";
 	const db = c.env.DB;
 	const sql = notifSql(prefs, await notifRecentPlan(db, u.id));
@@ -13606,6 +13624,7 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
 	if(chatMediaExpired(m.created_at,src.length>0))fail(404,"群聊附件已超过七天，无法转成帖子");
 	const me2 = await postGate(c);
 	const f = await jsonBody(c);
+	const tags = parseTags(f.tags), autumnTagIds = await validateAutumnTags(c.env.DB, f.autumn_tag_ids, hasAutumnParent(tags));
 	// 匿名发的消息只能记在转发人名下，否则帖子作者会暴露发言者
 	const anonMsg = isAnonGroup(m.group_id) && (await c.env.DB.prepare("SELECT anon FROM anon_messages WHERE message_id=?").bind(m.id).first())?.anon !== 0;
 	const u = (f.as === "me" || anonMsg || m.user_id === me2.id ? null : await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(m.user_id).first()) ?? me2;
@@ -13619,8 +13638,8 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
 		const gallery = socialPostGallery(data);
 		const content = socialCaption(data.description).slice(0, 1e4);
 		const out = await c.env.DB.batch([
-			c.env.DB.prepare(`INSERT INTO memes(title,content,image_url,width,height,gallery,source_url,author_id,author_name,kind,spoiler,created_at,ai_off)
-        SELECT '',?,?,?,?,?,?,?,?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM chat_messages WHERE id=? AND deleted=0 AND meme_id IS ?)`).bind(content, gallery[0]?.u || null, gallery[0]?.w || null, gallery[0]?.h || null, gallery.length ? JSON.stringify(gallery) : null, link.url, u.id, u.username, gallery.length ? "image" : "text", data.sensitive ? 1 : 0, now(), m.id, m.meme_id ?? null),
+			c.env.DB.prepare(`INSERT INTO memes(title,content,image_url,width,height,gallery,source_url,author_id,author_name,kind,spoiler,created_at,ai_off,autumn_tag_ids)
+        SELECT '',?,?,?,?,?,?,?,?,?,?,?,1,? WHERE EXISTS(SELECT 1 FROM chat_messages WHERE id=? AND deleted=0 AND meme_id IS ?)`).bind(content, gallery[0]?.u || null, gallery[0]?.w || null, gallery[0]?.h || null, gallery.length ? JSON.stringify(gallery) : null, link.url, u.id, u.username, gallery.length ? "image" : "text", data.sensitive ? 1 : 0, now(), autumnTagIds, m.id, m.meme_id ?? null),
 			c.env.DB.prepare("UPDATE chat_messages SET meme_id=last_insert_rowid(),updated_at=? WHERE id=? AND changes()=1").bind(now(), m.id),
 			c.env.DB.prepare("UPDATE memes SET image_url=replace(image_url,'__MEME_ID__',id),gallery=replace(gallery,'__MEME_ID__',id) WHERE id=last_insert_rowid() AND changes()=1"),
 			c.env.DB.prepare("SELECT meme_id FROM chat_messages WHERE id=?").bind(m.id)
@@ -13628,7 +13647,6 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
 		const id = Number(out[3].results[0]?.meme_id);
 		if (!id) fail(409, "消息状态已变化，请刷新后重试");
 		if (out[0].meta.changes) {
-			const tags = parseTags(f.tags);
 			if (tags.length) await c.env.DB.batch(tags.map((tag) => c.env.DB.prepare("INSERT OR IGNORE INTO meme_tags VALUES (?,?)").bind(id, tag)));
 		}
 		return c.json({
@@ -13677,7 +13695,7 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
 			items,
 			kind: "image",
 			spoiler: false,
-			tags: parseTags(f.tags)
+			tags, autumnTagIds
 		}, mediaKeys(items), {
 			message: m,
 			uploaderId: me2.id
@@ -13700,6 +13718,7 @@ app.delete("/api/chat/messages/:id", async (c) => {
 	if (m.deleted) return c.json({ ok: true });
 	if (u.id !== m.user_id && !isChatAdmin(u)) fail(403, "没有权限");
 	if (u.id === m.user_id && m.body && await c.env.DB.prepare(`SELECT 1 FROM chat_messages m WHERE m.id=? AND EXISTS(SELECT 1 FROM chat_redpacks rp JOIN chat_messages rx ON rx.id=rp.message_id WHERE rp.mode='phrase' AND rp.phrase=m.body AND rx.group_id=m.group_id AND rx.id<m.id AND rx.deleted=0)`).bind(m.id).first()) fail(409, "复读红包口令发出后不能撤回");
+	if (["chat_poll","chat_rollcall"].includes(m.system_kind)) fail(409,"群活动公告不能撤回，请在侧栏结束活动");
 	if (m.redpack_id || sharedPacket(m.body) || await c.env.DB.prepare("SELECT 1 FROM chat_redpacks WHERE message_id=?").bind(m.id).first()) fail(409, "红包发出后不能撤回，领取和发放记录将保留");
 	await c.env.DB.batch([
 		c.env.DB.prepare("UPDATE chat_messages SET deleted = 1, body = '', updated_at = ? WHERE id = ?").bind(now(), m.id),
@@ -13714,6 +13733,7 @@ app.delete("/api/chat/messages/:id", async (c) => {
 });
 app.patch("/api/chat/messages/:id", async (c) => {
 	const { u, m } = await chatMessage(c);
+	if (["chat_poll","chat_rollcall"].includes(m.system_kind)) fail(409,"群活动公告不能编辑");
 	if (m.deleted) fail(400, "消息已撤回");
 	if (m.redpack_id || sharedPacket(m.body) || await c.env.DB.prepare("SELECT 1 FROM chat_redpacks WHERE message_id=?").bind(m.id).first()) fail(409, "红包发出后不能编辑或撤回");
 	if (u.id !== m.user_id) fail(403, "只能改自己的消息");
@@ -14396,6 +14416,8 @@ app.post("/api/road/:id/comments", async (c) => {
 });
 app.route("/", novels);
 app.route("/", autumn);
+app.route("/", chatPolls);
+app.route("/", chatRollcalls);
 app.route("/", dou);
 app.route("/", resources);
 app.route("/", platform);
@@ -38385,6 +38407,7 @@ var worker_entry_default = {
           {name:"b12_treasury_sandbox",run:()=>env.MINIAPP_SANDBOX_DB&&env.MINIAPP_SANDBOX_DB!==env.DB?sitePetRelease.valley.taxTick(env.MINIAPP_SANDBOX_DB,t):Promise.resolve()},
           {name:"manor_farewell",run:()=>b10ManorFarewell.run(env.DB,Math.max(t,Math.floor(Date.now()/1000)))},
           {name:"chat_media_audit",run:()=>chatMediaAuditRelease.run(env.DB,100)},
+          {name:"autumn_tag_reviews",run:()=>settleAutumnTags(env.DB)},
           {name:"visit_metrics_cleanup",every:60,offset:7,run:()=>b9MetricsCleanup(env,t)},
           {name:"chat_inactive_members",every:15,run:()=>b9ChatRetention(env,t)},
           {name:"community_skins",every:5,offset:2,run:()=>communitySkinRelease.sync(env,t)},

@@ -53,6 +53,7 @@ export const MERGE_RELATION_POLICY={
   sessions:{user_id:'revoke'},short_replies:{user_id:'block'},uploads:{user_id:'block'},user_badges:{user_id:'clear'},
   user_limits:{user_id:'block',by_id:'block'},user_official_titles:{user_id:'block',granted_by:'block'},user_unlocks:{user_id:'block'},
   users:{id:'retire',invited_by:'invitation'},view_days:{user_id:'clear'},views:{user_id:'clear'},daily_post_views:{user_id:'clear'},
+  chat_rollcalls:{creator_id:'block'},chat_rollcall_entries:{user_id:'block'},chat_polls:{creator_id:'block'},chat_poll_recipients:{user_id:'clear'},chat_poll_votes:{user_id:'block'},autumn_tags:{creator_id:'block'},
   leap_posts:{user_id:'block'},leap_comments:{user_id:'block'},leap_likes:{user_id:'block'},
   autumn_reports:{reporter_id:'block',handled_by:'block'},autumn_reveals:{actor_id:'block'},autumn_leaves:{user_id:'clear',giver_id:'clear'},autumn_memorial:{user_id:'clear'},autumn_gifts:{sender_id:'block',recipient_id:'block'},autumn_opt_out:{user_id:'clear'},
   dou_heroes:{user_id:'block'},dou_items:{user_id:'block'},dou_progress:{user_id:'block'},dou_achievements:{user_id:'block'},dou_battles:{attacker:'block',defender:'block'},dou_roles:{user_id:'clear'},dou_board:{user_id:'block'},
@@ -86,6 +87,8 @@ contentTables.chat_message_favorites='user_id'
 contentTables.novel_works='user_id'
 contentTables.bottles='author_id';contentTables.bottle_draws='user_id';contentTables.bottle_likes='user_id';contentTables.bottle_keeps='user_id';contentTables.bottle_replies='user_id';contentTables.bottle_reports='user_id';contentTables.bottle_author_views='viewer_id';contentTables.bottle_poops='user_id';contentTables.bottle_rewards='user_id';contentTables.bottle_notif_reads='user_id'
 for(const t of ['leap_posts','leap_comments','leap_likes'])contentTables[t]='user_id'
+contentTables.chat_rollcalls='creator_id';contentTables.chat_rollcall_entries='user_id'
+contentTables.chat_polls='creator_id';contentTables.chat_poll_votes='user_id';contentTables.autumn_tags='creator_id'
 contentTables.autumn_reports='reporter_id';contentTables.autumn_gifts='sender_id';assetsTables.autumn_gifts='recipient_id'
 assetsTables.instant_card_fingers='user_id';assetsTables.instant_card_receipts='user_id';assetsTables.instant_card_pools='owner_id';assetsTables.title_awards='user_id'
 assetsTables.coin52_packets='owner_id';assetsTables.coin52_packet_slots='recipient_id'

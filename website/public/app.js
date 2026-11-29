@@ -1,3 +1,4 @@
+import {createAutumnTagPicker} from '/autumn-tags.js?v=5a27fcaa'
 ;(() => {
 if (window.siteConfirm) return
 const css = '.site-ask{max-width:min(380px,calc(100vw - 32px));width:380px;border:1px solid var(--line,#d9dfd5);border-radius:16px;padding:20px 18px 16px;background:var(--surface,#fff);color:var(--text,#172d25);box-shadow:0 24px 64px rgba(0,0,0,.22);font:inherit;font-family:var(--font,system-ui,sans-serif)}'
@@ -98,6 +99,7 @@ function h(tag, attrs, ...kids) {
 const nodes = (...kids) => kids.flat(Infinity).filter((k) => k != null && k !== false)
 
 const ICON = {
+  vote: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/></svg>',
   leaf: '<svg viewBox="0 0 24 24"><path d="M20 4C11 3.7 4.5 8.5 4.500 15c0 1.700.4 3 1 4.200C9.200 19.900 20.300 18 20 4Z"/><path d="M4 21c2.500-5 6-8.500 10.500-11"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z"/></svg>',
   dice: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" stroke-width="3" stroke-linecap="round"/></svg>',
@@ -2753,7 +2755,7 @@ function renderDetail(panel, meme) {
     m.title && h('h2', { class: 'detail-title' }, m.title),
     m.content && h('div', { class: 'detail-content md' }, richText(m.content, { md: true })),
     m.tags.length > 0 && h('div', { class: 'detail-tags' },
-      m.tags.map((t) => h('a', { class: 'chip', href: `/t/${encodeURIComponent(t)}`, 'data-link': '' }, '#' + t))),
+      m.tags.map((t) => h('a', { class: 'chip', href: `/t/${encodeURIComponent(t)}`, 'data-link': '' }, '#' + t)),autumnTagLinks(m.autumn_tags)),
     m.source_url && !socialLink(m.source_url) && h('a', { class: 'origin', href: m.source_url, target: '_blank', rel: 'noopener' },
       h('span', { class: 'origin-mark' }, source.mark),
       h('span', { class: 'origin-text' },
@@ -2911,11 +2913,18 @@ function openChatMsg(gid, id) {
   if (!S.skin && DOCK.open && DOCK.pane?.group.id === gid) { CHAT.jump = null; return DOCK.pane.jumpTo(id) }
   openGroup(gid)
 }
+function openChatActivity(gid,kind,id) {
+  const pane=[...CHAT.panes].find(p=>p.group.id===gid&&p.el.isConnected&&p.st.done&&(p.el.offsetParent||p.el.ownerDocument!==document))
+  if(pane)return pane.openActivity(kind,id)
+  CHAT.activity={gid,kind,id}
+  openGroup(gid)
+}
 function notifRow(n) {
   const selfAt = !!S.me && n.user_id === S.me.id && (n.kind === 'chat_at' || n.kind === 'mention')
   const who = selfAt ? '你' : n.name || n.username || (n.user_id < -5e12 ? 'L站用户' : '有人')
   if(n.kind==='skin_alert')return h('a',{class:'notif-row'+(n.unread?' unread':''),href:n.url,target:'_blank',rel:'noopener noreferrer',onclick:()=>{readNotif(n);closePop()}},h('i',{class:'notif-dot','aria-hidden':'true'}),icon('bell'),h('div',{class:'notif-main'},h('strong',null,'装扮投稿状态'),h('div',{class:'notif-val clip'},n.val),h('time',{class:'muted'},fmtTime(n.at))))
   if(n.kind==='pet_refund')return h('button',{class:'notif-row'+(n.unread?' unread':''),type:'button',onclick:()=>{if(n.unread){n.unread=false;NOTIF.unread=Math.max(0,NOTIF.unread-1);syncNotifBadge()}closePop();import('/pet-refund.js?v=472f7fbf').then((m)=>m.openRefund({onDone:()=>location.pathname==='/pets'?location.reload():null}))}},h('i',{class:'notif-dot','aria-hidden':'true'}),icon('bell'),h('div',{class:'notif-main'},h('strong',null,'鱼鱼谷 · 今日可一键回收'),h('div',{class:'notif-val muted'},n.val),h('time',{class:'muted'},'今天 24 点前有效')))
+  if(n.kind==='chat_poll')return h('button',{class:'notif-row'+(n.unread?' unread':''),type:'button',onclick:()=>{readNotif(n);closePop();openChatActivity(n.gid,'polls',n.meme_id)}},h('i',{class:'notif-dot','aria-hidden':'true'}),icon('vote'),h('div',{class:'notif-main'},h('strong',null,(n.group_name||'群聊')+' · 投票待办'),h('div',{class:'notif-val clip'},n.val),h('time',{class:'muted'},fmtTime(n.at))))
   if(n.kind==='release')return h('button',{class:'notif-row'+(n.unread?' unread':''),type:'button',onclick:()=>{readNotif(n);closePop();releaseNoticeDetail(n.val)}},h('i',{class:'notif-dot','aria-hidden':'true'}),icon('bell'),h('div',{class:'notif-main'},h('strong',null,'系统更新 · 请刷新界面'),h('div',{class:'notif-val clip'},n.val),h('time',{class:'muted'},fmtTime(n.at))))
   if(n.kind==='farm_conflict')return h('a',{class:'notif-row'+(n.unread?' unread':''),href:'/farm?panel=conflict',onclick:e=>{e.preventDefault();readNotif(n);closePop();navigate('/farm?panel=conflict')}},h('i',{class:'notif-dot','aria-hidden':'true'}),icon('shield'),h('div',{class:'notif-main'},h('strong',null,'农场攻防'),h('div',{class:'notif-val muted'},n.val),h('time',{class:'muted'},fmtTime(n.at))))
   if(n.kind==='ai_alert'){
@@ -5776,12 +5785,12 @@ async function openEdit(m0) {
   const title = h('input', { class: 'input' + (isText ? ' title-input' : ''), maxlength: 80, placeholder: isText ? '起个标题（选填）' : '一句话配文（选填）', value: m.title || '' })
   const content = h('textarea', { class: 'input' + (isText ? ' text-editor' : ''), rows: isText ? 12 : 4, maxlength: isText ? 10000 : 2000, placeholder: isText ? '正文' : '出处、背景…（选填）' })
   content.value = m.content || ''
-  const tags = tagPicker(m.tags || [])
+  const tags = tagPicker(m.tags || [],m.autumn_tags || [])
   const spoiler = h('input', { type: 'checkbox' })
   spoiler.checked = !!m.spoiler
   const ai = imageAiControl(m.ai_off)
   const mediaSig = () => JSON.stringify(tray.items.map((it) => it.kept?.u || it.url))
-  const snap = () => JSON.stringify([title.value, content.value, tags.value(), spoiler.checked, ai.input.checked, mediaSig()])
+  const snap = () => JSON.stringify([title.value, content.value, tags.fields(), spoiler.checked, ai.input.checked, mediaSig()])
   const init = snap()
   const initMedia = mediaSig()
   const save = h('button', { class: 'btn btn-primary' }, '保存')
@@ -5791,7 +5800,7 @@ async function openEdit(m0) {
     save.disabled = true
     save.textContent = tray.busy() ? '等上传完…' : '保存中…'
     try {
-      const body = { title: title.value, content: content.value, tags: tags.value(), spoiler: spoiler.checked }
+      const body = { title: title.value, content: content.value, ...tags.fields(), spoiler: spoiler.checked }
       if (ai.changed() && !ai.input.disabled) body.ai_off = !ai.input.checked
       if (mediaSig() !== initMedia) Object.assign(body, { items: await tray.media(), layout: 'carousel' })
       save.textContent = '保存中…'
@@ -5921,7 +5930,7 @@ function openCompose(opts) {
       // 每一帖记住是哪几个托盘项：发出去的那几张在托盘上标「已发 No.x」，失败重试只发没标的
       const its = plan(tray.items)
       const groups = plan(items)
-      const base = { title: title.value, content: content.value, tags: tags.value(), spoiler: spoiler.checked, layout: 'carousel', ai_off: ai.off() }
+      const base = { title: title.value, content: content.value, ...tags.fields(), spoiler: spoiler.checked, layout: 'carousel', ai_off: ai.off() }
       if (tray.items.every((it) => it.posted)) { tray.items.forEach((it) => { it.posted = 0 }); posted = [] }
       for (const [i, g] of groups.entries()) {
         if (its[i].every((it) => it.posted)) continue
@@ -6031,7 +6040,7 @@ function openShareCompose(initial = '') {
   submit.onclick=async()=>{
     if(loading||!loaded||loaded!==input.value)return
     submit.disabled=true;read.disabled=true;input.disabled=true;submit.textContent='发布中…'
-    try{const r=await api('/memes',{method:'POST',body:{share_url:loaded,title:title.value,content:content.value,tags:tags.value(),spoiler:spoiler.checked}});closeModal(false);S.bgKey=null;S.wallFresh=true;toast(r.existed?'已发布，已打开原帖':'已发布','ok');navigate('/m/'+r.id)}
+    try{const r=await api('/memes',{method:'POST',body:{share_url:loaded,title:title.value,content:content.value,...tags.fields(),spoiler:spoiler.checked}});closeModal(false);S.bgKey=null;S.wallFresh=true;toast(r.existed?'已发布，已打开原帖':'已发布','ok');navigate('/m/'+r.id)}
     catch(e){status.textContent=e.message;submit.disabled=false;read.disabled=false;input.disabled=false;submit.textContent='发布'}
   }
   const guard=()=>input.value.trim()||title.value.trim()||content.value.trim()?{text:'这里有没发出去的分享内容，要保留草稿吗？',keep:()=>{S.shareDraft={el:panel,guard,resume:watchRemoval,focus:()=>focusEditorOnOpen(input,panel)}}}:null
@@ -6085,7 +6094,7 @@ function openTextCompose() {
     try {
       const items = await tray.media()
       submit.textContent = '发布中…'
-      await api('/memes', { method: 'POST', body: { kind: 'text', title: title.value, content: content.value, items, tags: tags.value(), spoiler: spoiler.checked, layout: 'grid' } })
+      await api('/memes', { method: 'POST', body: { kind: 'text', title: title.value, content: content.value, items, ...tags.fields(), spoiler: spoiler.checked, layout: 'grid' } })
       toast('已发布', 'ok')
       postedHint(spoiler.checked)
       closeModal(false)
@@ -6136,8 +6145,14 @@ async function allTags() {
   } catch { return [] }
   return ALL_TAGS
 }
-function tagPicker(initial = []) {
+function makeAutumnTagPicker(options={}) { return createAutumnTagPicker({h,api,toast,confirm:window.siteConfirm,...options}) }
+function autumnTagLinks(list) {
+  return list?.map(t=>h('a',{class:'chip',href:'/autumn/tagged?'+new URLSearchParams({subtag:t.id}),'data-link':''},t.name))
+}
+function tagPicker(initial = [], initialAutumn = []) {
   const sel = [...initial].slice(0, TAG_MAX)
+  const hasParent=()=>sel.some(t=>AUTUMN_IMAGE_TAGS.includes(t))
+  const autumn=makeAutumnTagPicker({initial:initialAutumn,visible:hasParent()})
   let extra = []
   allTags().then((x) => { extra = x; draw() })
   const row = h('div', { class: 'tag-pick', role: 'group', 'aria-label': `标签，最多 ${TAG_MAX} 个` })
@@ -6169,11 +6184,12 @@ function tagPicker(initial = []) {
       ...sel.filter((x) => !TAG_PRESETS.includes(x) && !extra.includes(x)).map((x) => chip(x, true)),
       h('button', { class: 'chip' + (custom.hidden ? '' : ' on'), type: 'button', 'aria-expanded': custom.hidden ? 'false' : 'true',
         onclick: () => { custom.hidden = !custom.hidden; if (!custom.hidden) custom.focus() } }, icon('plus', 'i tiny'), '自定义'))
+    autumn.show(hasParent())
     note.textContent = `${sel.length} / ${TAG_MAX}` + (sel.some((t) => AUTUMN_IMAGE_TAGS.includes(t)) ? ' · 图片默认遮罩，并收录到「死如秋叶 → 标签图片」'
       : isNsfw() ? ' · 带 NSFW / 番号 标签的图默认会模糊' : '')
   }
   draw()
-  return { el: h('div', { class: 'tag-picker' }, row, custom, note), value: () => sel.join(' ') }
+  return { el: h('div', { class: 'tag-picker' }, row, custom, note, autumn.el), value: () => sel.join(' '), fields:()=>({tags:sel.join(' '),autumn_tag_ids:autumn.value()}) }
 }
 
 // 文本框上方的格式按钮：粗体、剧透、折叠、表情（都是站里认的写法）
@@ -8739,9 +8755,9 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
   let historySince = 0, historyFloor = 0
   const positionKey = `${S.me?.id || 0}:${g.id}`
   let positionTimer = 0
-  let aiPanel, aiLoading, guessPanel, guessLoading, huancaiPanel, huancaiLoading, gamePanel, gameLoading, vipPanel, vipLoading, sideMode='', bagTimer=0, bagLast=0, bagBusy=false, bagQueued=false
+  let aiPanel, aiLoading, guessPanel, guessLoading, activityPanel, activityLoading, huancaiPanel, huancaiLoading, gamePanel, gameLoading, vipPanel, vipLoading, sideMode='', bagTimer=0, bagLast=0, bagBusy=false, bagQueued=false
   async function openGuess(mid = 0) {
-    sideMode='guess';huancaiPanel?.close();gamePanel?.close()
+    activityPanel?.close();sideMode='guess';huancaiPanel?.close();gamePanel?.close()
     try {
       guessLoading ||= import('/guess-room.js?v=472f7fbf').then(({ createGuessRoom }) => {
         if (!st.destroyed) guessPanel = createGuessRoom({ pane: el, chat: chatColumn, scroller, opener: guessOpen, gid: g.id, userId: S.me?.id, h, icon, api, onMode:null,
@@ -8750,6 +8766,18 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
       await guessLoading
       if (!st.destroyed&&sideMode==='guess') guessPanel.open(mid)
     } catch (error) { if (!st.destroyed) toast(error.message, 'err') }
+  }
+  async function openActivity(kind,mid=0) {
+    if(!S.me)return
+    if(sideMode==='guess')guessPanel?.close()
+    sideMode=kind;huancaiPanel?.close();gamePanel?.close()
+    try {
+      activityLoading ||= import('/chat-activities.js?v=a85bca7b').then(({createChatActivities})=>{
+        if(!st.destroyed)activityPanel=createChatActivities({pane:el,chat:chatColumn,scroller,openers:{polls:pollsOpen,rollcalls:rollcallsOpen},group:g,h,icon,api,toast,confirm:window.siteConfirm,onSent:()=>{poll();loadNotifs()}})
+      }).catch(error=>{activityLoading=null;throw error})
+      await activityLoading
+      if(!st.destroyed&&sideMode===kind)activityPanel.open(kind,mid)
+    }catch(e){if(!st.destroyed)toast(e.message,'err')}
   }
   function openHuancai(){navigate('/huancai')}
   function openGameMode(mode){if(mode==='outside'){toast('VIP聊天已下线');return}return openGuess()}
@@ -9261,6 +9289,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
         onHead?.(d.group, d.total)
         // 从提醒 / 搜索点进来的：首屏加载完再跳到那条
         if (CHAT.jump?.gid === g.id) { const id = CHAT.jump.id; CHAT.jump = null; setTimeout(() => jumpTo(id)) }
+        if (CHAT.activity?.gid===g.id) { const a=CHAT.activity;CHAT.activity=null;void openActivity(a.kind,a.id) }
       }
       loaded = d.items.length > 0
       st.olderFailed = false
@@ -9961,7 +9990,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     input.focus()
     if (q0) { input.value = q0; run() }
   }
-  function destroy() { drawLifetime.abort(); savePosition(); st.destroyed = true; bottomResize.disconnect(); bubbleMotion.destroy(); histMotion?.destroy(); histMotion = null; aiPanel?.destroy(); guessPanel?.destroy(); huancaiPanel?.destroy(); gamePanel?.destroy(); vipPanel?.destroy(); st.done = false; CHAT.panes.delete(api_); clearTimeout(positionTimer); clearTimeout(awayT); clearTimeout(st.catchupT); st.stopOwnPoll?.(); clearInterval(st.readT); clearInterval(bagTimer); doc.removeEventListener('visibilitychange', onVis); doc.defaultView?.removeEventListener('pagehide', savePosition); win?.removeEventListener('blur', onBlur); win?.removeEventListener('focus', onFocus); doc.defaultView?.removeEventListener('title-raffle-update', refreshTitleRaffles); offNotice(); offUnread() }
+  function destroy() { drawLifetime.abort(); savePosition(); st.destroyed = true; bottomResize.disconnect(); bubbleMotion.destroy(); histMotion?.destroy(); histMotion = null; aiPanel?.destroy(); guessPanel?.destroy(); activityPanel?.destroy(); huancaiPanel?.destroy(); gamePanel?.destroy(); vipPanel?.destroy(); st.done = false; CHAT.panes.delete(api_); clearTimeout(positionTimer); clearTimeout(awayT); clearTimeout(st.catchupT); st.stopOwnPoll?.(); clearInterval(st.readT); clearInterval(bagTimer); doc.removeEventListener('visibilitychange', onVis); doc.defaultView?.removeEventListener('pagehide', savePosition); win?.removeEventListener('blur', onBlur); win?.removeEventListener('focus', onFocus); doc.defaultView?.removeEventListener('title-raffle-update', refreshTitleRaffles); offNotice(); offUnread() }
 
   // 群公告：顶上一条，点 × 收起（记住这一版），右上角留个小「公告」随时再打开；公告改了会重新弹出来
   const noticeEl = h('div', { class: 'cm-notice-wrap' })
@@ -10017,6 +10046,8 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
   pendingSlot()
   stage.append(pill, latestBtn)
   const guessOpen = h('button', { type:'button', class:'cm-guess-open', title:'猜词专区 / 分屏', 'aria-label':'猜词专区 / 分屏', 'aria-expanded':'false', onclick:()=>openGuess() }, h('img',{src:'/ai-avatar.svg',class:'cm-guess-icon',alt:'',width:24,height:24}), h('span',{class:'cm-guess-label'},'猜词'), h('span',{'aria-hidden':'true'},'↗'))
+  const activityButton=(kind,label,ic)=>h('button',{type:'button',class:'cm-bag-open cm-activity-open',title:label,'aria-label':label,'aria-expanded':'false',onclick:()=>openActivity(kind)},icon(ic,'i tiny'),h('span',null,label))
+  const rollcallsOpen=activityButton('rollcalls','接龙','list'),pollsOpen=activityButton('polls','投票','vote')
   const bagOpen = h('button', {type:'button',class:'cm-bag-open',title:'群红包袋','aria-label':'群红包袋',onclick:e=>redpackDialog(e.currentTarget,{archiveGroup:g,onUpdate:update,onClose:()=>refreshBagBadge(true)})},
     icon('packetBag','i tiny'),h('span',null,'群红包袋'),h('span',{class:'cm-bag-alert','aria-hidden':'true'},'还有红包'))
   const updatesOpen=h('button',{type:'button',class:'cm-updates-open',title:'最近更新','aria-label':'最近更新',onclick:async e=>{
@@ -10046,7 +10077,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     finally {bagBusy=false;if(bagQueued){bagQueued=false;refreshBagBadge(true)}}
   }
   const chatColumn = h('div', { class:'cm-chat-column' }, noticeEl, rafflePin, stage, compose)
-  const el = h('div', { class: 'cm-pane' }, h('div',{class:'cm-guess-bar'},bagOpen,guessOpen), chatColumn)
+  const el = h('div', { class: 'cm-pane' }, h('div',{class:'cm-guess-bar'},bagOpen,guessOpen,S.me&&rollcallsOpen,S.me&&pollsOpen), chatColumn)
   onRemoval(el,attachChatMediaScale(el,{uid:S.me?.id,scroller,list}))
   if(g.id===1){const invite=new URL(targetDocument.defaultView.location.href);if(['arena','drawing'].includes(invite.searchParams.get('game')))queueMicrotask(()=>{if(!st.destroyed)openGameMode(invite.searchParams.get('game'),invite.searchParams.get('room')||'')})}
   const syncBagReminder=(event)=>{
@@ -10068,7 +10099,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     if (before.endsWith('@' + username + ' ')) return ta.focus()
     insertAtCursor(ta, (/\S$/.test(before) ? ' ' : '') + '@' + username + ' ')
   }
-  const api_ = { el, poll, destroy, update, setReply, setEdit, recalled, quoteMsg, jumpTo, gallery, search, atUser, openGuess, send: (t) => send(t), focus: () => ta.focus(), group: g, st }
+  const api_ = { el, poll, destroy, update, setReply, setEdit, recalled, quoteMsg, jumpTo, gallery, search, atUser, openGuess, openActivity, send: (t) => send(t), focus: () => ta.focus(), group: g, st }
   mainView.pane = api_
   // 消息上的右键 / 左滑：委托在整个 pane 上（跟着 pane 进小窗 document），按消息所在列表找视图和消息。
   // 发送中的占位不在任何列表里，自然不管
@@ -10313,6 +10344,11 @@ function rankDigest(body){
 }
 function chatMsg(m, { cont, pane, pending } = {}) {
   const who = m.user.name || m.user.username
+  if(['chat_poll','chat_rollcall'].includes(m.system_kind)) {
+    const poll=m.system_kind==='chat_poll',kind=poll?'polls':'rollcalls'
+    return h('div',{class:'ca-message',role:'note'},h('div',{class:'ca-message-body'},icon(poll?'vote':'list'),h('div',null,h('small',null,poll?'群投票':'群接龙'),h('strong',null,m.deleted?'活动已撤回':m.body))),
+      !m.deleted&&h('button',{class:'btn btn-ghost sm',type:'button',onclick:()=>pane?pane.openActivity(kind,m.id):openChatActivity(m.group_id,kind,m.id)},poll?'参与投票 / 查看结果':'接龙 / 查看名单'))
+  }
   if(m.system_kind==='title_raffle_open')return h('div',{class:'cm-welcome cm-title-raffle',role:'note'},
     h('span',{class:'cm-welcome-star','aria-hidden':'true'},icon('raffle')),
     h('span',{class:'cm-welcome-copy'},h('strong',null,m.deleted?'称号抽奖已撤回':m.body)),
@@ -13203,8 +13239,8 @@ async function renderAutumnRoute(){
   let left=false;onPageLeave(()=>{left=true});main.replaceChildren(loadingBox())
   try{
     if(!document.getElementById('autumn-styles'))document.head.append(h('link',{id:'autumn-styles',rel:'stylesheet',href:'/autumn.css?v=8ebbc908'}))
-    const {mountAutumn}=await import('/autumn.js?v=8af1e63b');if(left)return
-    await mountAutumn(main,{user:S.me,api,h,icon,onLeave:onPageLeave,navigate,toast,richText,avatar,fmtTime,confirm:window.siteConfirm,memeImg})
+    const {mountAutumn}=await import('/autumn.js?v=c15f870a');if(left)return
+    await mountAutumn(main,{user:S.me,api,h,icon,onLeave:onPageLeave,navigate,toast,richText,avatar,fmtTime,confirm:window.siteConfirm,memeImg,makeAutumnTagPicker})
   }catch(e){if(!left)main.replaceChildren(emptyState('死如秋叶暂时打不开',e.message,h('button',{class:'btn',onclick:renderAutumnRoute},'重试')))}
 }
 async function renderDouRoute(){

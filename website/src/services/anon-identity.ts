@@ -339,11 +339,11 @@ async function legacyRoles(db: Db, gid: number, pairs: { uid: number; week: stri
 // 这些系统消息正文里没有人名，可以原样给群友看；其余一律改写
 const PLAIN_SYSTEM = new Set(['join', 'sleep_reminder', 'release_notice', 'title_raffle', 'title_raffle_open', 'redpack_due', 'chat_bot', 'ldc_question', 'ldc_game', 'ldc_cancel', 'ldc_expired'])
 // 正文或归属会暴露是谁的播报：连发送者也不显示
-const FACELESS_SYSTEM = new Set(['rank_award', 'guess_level', 'luck_level', 'huancai_draw', 'redpack_draw'])
+const FACELESS_SYSTEM = new Set(['chat_poll', 'chat_rollcall', 'rank_award', 'guess_level', 'luck_level', 'huancai_draw', 'redpack_draw'])
 // 搜索正文时排除含真名的播报，否则能用真名试出对应的角色
 export const SEARCHABLE_SQL = `(x.system_kind IS NULL OR x.system_kind IN (${[...PLAIN_SYSTEM].map((k) => `'${k}'`).join(',')}))`
 export function redactSystemBody(kind: string | null | undefined, body: string) {
-  if (!kind || PLAIN_SYSTEM.has(kind)) return body
+  if (!kind || kind === 'chat_poll' || kind === 'chat_rollcall' || PLAIN_SYSTEM.has(kind)) return body
   if (kind === 'ldc_winner') {
     if (/ 首先猜中！/.test(body)) return body.replace(/^[\s\S]* 首先猜中！/, '有群友首先猜中！')
     return /^猜词已猜中 /.test(body) ? body.replace(/^(\d+)\. .* · (?=奖励核定中|[\d.]+ )/gm, '$1. 鱼友 · ') : '本轮猜词已有人猜中'

@@ -50,7 +50,7 @@ export async function completeAccountMerge(db:D1Database,input:MergeInput){
  // 清除空账号初始化记录，沿用目标账号资产，不叠加两份新手赠币。
  for(const table of ['coin52_ledger','farm_migrations','coin52_wallets','farm_saves'])
   add(`DELETE FROM ${table} WHERE user_id=? AND ${gate}`,[b])
- for(const table of ['chat_members','chat_join_reqs','anchors','fav_folders','views','view_days','daily_post_views','badge_log','user_badges','login_fails'])
+ for(const table of ['chat_members','chat_join_reqs','chat_poll_recipients','anchors','fav_folders','views','view_days','daily_post_views','badge_log','user_badges','login_fails'])
   add(`DELETE FROM ${table} WHERE user_id=? AND ${gate}`,[b])
  add(`DELETE FROM notif_reads WHERE (user_id=? OR actor_id=?) AND ${gate}`,[b,b])
  add(`DELETE FROM farm_guest_visits WHERE (owner_id=? OR actor_id=?) AND ${gate}`,[b,b])

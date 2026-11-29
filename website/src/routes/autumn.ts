@@ -12,6 +12,8 @@ import { prepareMedia, mediaKeys, type Media } from '../services/content-media'
 import { commitUploadContent, storeUpload } from '../services/upload-operations'
 import { scrubMedia } from '../services/media-meta'
 import { AUTUMN_IMAGE_TAG_SQL, AUTUMN_IMAGE_TAGS, isAutumnImageTag, bjDay, ensureMemorial, memorialConfig, MEMORIAL_IDLE_DAYS, MEMORIAL_WHERE, sniffAutumnImage } from '../services/autumn'
+import { autumnTagListSql, autumnTagMatchSql, validateAutumnTags } from '../services/autumn-tags'
+import { registerAutumnTagRoutes } from './autumn-tags'
 import { seesCircle } from '../services/circle-tag'
 
 export const autumn = new Hono<Ctx>()
@@ -20,6 +22,8 @@ autumn.use('/api/autumn/*', async (c, next) => {
   c.header('cache-control', 'private, no-store')
   await next()
 })
+
+registerAutumnTagRoutes(autumn)
 
 const str = (v: unknown, max: number, name: string) => {
   if (typeof v !== 'string') fail(400, `${name}格式错误`)
@@ -42,14 +46,14 @@ autumn.get('/api/autumn/home', async (c) => {
 
 // 只从图廊收录，保留原帖地址。每帖只取一张图片做封面，不把视频封面当作图片。
 autumn.get('/api/autumn/tagged', async (c) => {
-  const u = needUser(c), tag = c.req.query('tag') || '', before = c.req.query('before')
+  const u = needUser(c), tag = c.req.query('tag') || '', subtag = c.req.query('subtag') || '', before = c.req.query('before')
   if (tag && !isAutumnImageTag(tag)) fail(400, '标签无效')
   const cursor = before === undefined ? null : Number(before)
   if (cursor !== null && (!Number.isSafeInteger(cursor) || cursor <= 0)) fail(400, '分页位置无效')
   const circle = await seesCircle(c.env, u)
   const pageSize = 24
   const { results } = await c.env.DB.prepare(`WITH tagged AS (
-    SELECT m.id, m.title, m.created_at,
+    SELECT m.id, m.title, m.created_at, ${autumnTagListSql('m.autumn_tag_ids')} AS autumn_tags,
       (SELECT json_group_array(tag) FROM meme_tags WHERE meme_id=m.id AND ${AUTUMN_IMAGE_TAG_SQL}) AS tags,
       CASE WHEN json_valid(m.gallery) AND length(m.gallery)>0 THEN (
         SELECT COALESCE(NULLIF(json_extract(j.value,'$.t'),''), json_extract(j.value,'$.u'))
@@ -59,12 +63,13 @@ autumn.get('/api/autumn/tagged', async (c) => {
       ) ELSE COALESCE(NULLIF(m.thumb_url,''), CASE WHEN m.image_key IS NOT NULL THEN '/img/'||m.image_key ELSE m.image_url END) END AS image
     FROM memes m
     WHERE m.hidden=0 AND m.id IN (SELECT meme_id FROM meme_tags WHERE ${tag ? 'tag=?' : AUTUMN_IMAGE_TAG_SQL})
+      ${subtag ? 'AND '+autumnTagMatchSql('m.autumn_tag_ids') : ''}
       ${cursor === null ? '' : 'AND m.id < ?'}
       ${circle ? '' : "AND NOT EXISTS (SELECT 1 FROM meme_tags ct WHERE ct.meme_id=m.id AND (lower(ct.tag) LIKE '%！xx%' OR lower(ct.tag) LIKE '%!xx%'))"}
   ) SELECT * FROM tagged WHERE image<>'' ORDER BY id DESC LIMIT ?`)
-    .bind(...(tag ? [tag] : []), ...(cursor === null ? [] : [cursor]), pageSize + 1)
-    .all<{ id: number; title: string | null; created_at: number; tags: string; image: string }>()
-  const items = results.slice(0, pageSize).map((r) => ({ ...r, tags: JSON.parse(r.tags) as string[] }))
+    .bind(...(tag ? [tag] : []), ...(subtag ? [subtag] : []), ...(cursor === null ? [] : [cursor]), pageSize + 1)
+    .all<{ id: number; title: string | null; created_at: number; tags: string; image: string; autumn_tags:string }>()
+  const items = results.slice(0, pageSize).map((r) => ({ ...r, tags: JSON.parse(r.tags) as string[], autumn_tags:JSON.parse(r.autumn_tags) }))
   return c.json({ items, next: results.length > pageSize ? items.at(-1)!.id : null })
 })
 
@@ -220,7 +225,7 @@ const BOARDS: Board[] = [
     reasons: [['ad', '广告引流'], ['unsafe', '有害或盗版资源'], ['privacy', '泄露他人隐私'], ['abuse', '人身攻击'], ['other', '其他']], hideNow: [] },
 ]
 
-type PostRow = { id: number; pid: string; user_id: number; anon: number; category: string; title: string; body: string; links: string; media: string; hidden: number; likes: number; comments: number; created_at: number
+type PostRow = { autumn_tags: string; id: number; pid: string; user_id: number; anon: number; category: string; title: string; body: string; links: string; media: string; hidden: number; likes: number; comments: number; created_at: number
   username: string; name: string | null; nick: string | null; avatar: string | null; liked?: number }
 type CommentRow = { id: number; cid: string; user_id: number; as_op: number; body: string; created_at: number; username: string; name: string | null; nick: string | null; avatar: string | null }
 
@@ -250,12 +255,12 @@ for (const B of BOARDS) {
   const imgUrl = (k: string) => `${base}/media/${k}`
   const view = (p: PostRow, u: User, mod: boolean, full: boolean) => {
     const mine = p.user_id === u.id, media = (JSON.parse(p.media || '[]') as Media[]).map((m) => ({ u: imgUrl(m.k), w: m.w, h: m.h }))
-    return { pid: p.pid, category: p.category, title: p.title, anon: !!p.anon, author: p.anon ? null : person(p),
+    return { pid: p.pid, category: p.category, title: p.title, autumn_tags: JSON.parse(p.autumn_tags), anon: !!p.anon, author: p.anon ? null : person(p),
       at: p.anon ? dayStart(p.created_at) : p.created_at, mine, can_delete: mine || mod, liked: !!p.liked, likes: p.likes, comments: p.comments,
       ...(full ? { body: p.body, media, links: JSON.parse(p.links || '[]') }
         : { excerpt: [...p.body].slice(0, 180).join(''), length: [...p.body].length, cover: media[0] ?? null, media_count: media.length, link_count: JSON.parse(p.links || '[]').length }) }
   }
-  const SELECT = `SELECT p.*,u.username,u.name,u.nick,u.avatar,EXISTS(SELECT 1 FROM ${B.likes} l WHERE l.post_id=p.id AND l.user_id=?1) liked FROM ${B.posts} p JOIN users u ON u.id=p.user_id`
+  const SELECT = `SELECT p.*,${autumnTagListSql('p.autumn_tag_ids')} AS autumn_tags,u.username,u.name,u.nick,u.avatar,EXISTS(SELECT 1 FROM ${B.likes} l WHERE l.post_id=p.id AND l.user_id=?1) liked FROM ${B.posts} p JOIN users u ON u.id=p.user_id`
   const find = async (c: C, uid: number) => {
     const pid = c.req.param('pid') || ''
     if (!/^[a-f0-9]{20}$/.test(pid)) fail(404, '帖子不存在或已删除')
@@ -300,11 +305,12 @@ for (const B of BOARDS) {
 
   // ---- 帖子 ----
   autumn.get(base + '/posts', async (c) => {
-    const u = needUser(c), cat = c.req.query('category') || '', mine = c.req.query('mine') === '1', before = c.req.query('before') || ''
+    const u = needUser(c), cat = c.req.query('category') || '', subtag = c.req.query('subtag') || '', mine = c.req.query('mine') === '1', before = c.req.query('before') || ''
     if (cat && !B.categories.some(([k]) => k === cat)) fail(400, '分类无效')
     if (before && !/^[a-f0-9]{20}$/.test(before)) fail(400, '分页位置无效')
     const where = ['p.hidden=0'], args: unknown[] = [u.id]
     if (cat) { args.push(cat); where.push(`p.category=?${args.length}`) }
+    if (subtag) { args.push(subtag); where.push(autumnTagMatchSql('p.autumn_tag_ids',`?${args.length}`)) }
     if (mine) where.push('p.user_id=?1')
     if (before) { args.push(before); where.push(`p.id<(SELECT id FROM ${B.posts} WHERE pid=?${args.length})`) }
     const rows = (await c.env.DB.prepare(`${SELECT} WHERE ${where.join(' AND ')} ORDER BY p.id DESC LIMIT 21`).bind(...args).all<PostRow>()).results
@@ -324,11 +330,12 @@ for (const B of BOARDS) {
     if (B.confirms.length && !(Array.isArray(b.confirms) && b.confirms.length === B.confirms.length && b.confirms.every((x) => x === true) && b.rules_version === B.rulesVersion)) fail(400, '请先确认已满 18 岁，并阅读、同意发布规则')
     if (!Array.isArray(b.media ?? []) || ((b.media as unknown[] | undefined)?.length ?? 0) > 9) fail(400, '最多 9 张图片')
     if (!u.is_admin && (await db.prepare(`SELECT COUNT(*) n FROM ${B.posts} WHERE user_id=? AND created_at>?`).bind(u.id, t - 86400).first<{ n: number }>())!.n >= 20) fail(429, '今天发得够多了，明天再来')
+    const tagIds = await validateAutumnTags(db,b.autumn_tag_ids)
     const media = await prepareMedia(c, u.id, b.media ?? [], false, B.prefix), pid = randHex(10)
     if (media.some((m) => m.kind === 'v' || m.kind === 'l')) fail(400, '这里只能发图片')
     await commitUploadContent(db, u.id, mediaKeys(media), [
-      db.prepare(`INSERT INTO ${B.posts}(pid,user_id,anon,category,title,body,links,media,request_id,rules,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-        .bind(pid, u.id, b.anon ? 1 : 0, category, title, body, JSON.stringify(links), JSON.stringify(media), rid, B.rulesVersion, t),
+      db.prepare(`INSERT INTO ${B.posts}(pid,user_id,anon,category,title,body,links,media,request_id,rules,created_at,autumn_tag_ids) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(pid, u.id, b.anon ? 1 : 0, category, title, body, JSON.stringify(links), JSON.stringify(media), rid, B.rulesVersion, t, tagIds),
       db.prepare(`INSERT INTO autumn_media(key,board,post_id) SELECT value,?,(SELECT id FROM ${B.posts} WHERE pid=?) FROM json_each(?)`).bind(B.key, pid, JSON.stringify(mediaKeys(media))),
     ])
     return c.json({ pid })
