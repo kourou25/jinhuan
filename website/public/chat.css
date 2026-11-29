@@ -271,7 +271,7 @@ body.chat-mode #main:has(.gr-open) { max-width:1800px; }
 .cm-name:hover { color: var(--primary); }
 .cm-tag { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px; background: var(--gold-soft); color: var(--gold); font-weight: 600; }
 .cm-floor { display: none; }
-.cm-text { max-width: min(640px, 100%); padding: 7px 12px; border-radius: 4px 12px 12px 12px; background: var(--surface-2); white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.cm-text { max-width: min(640px, 100%); padding: 7px 12px; border-radius: var(--cm-bubble-corners, 4px 12px 12px 12px); background: var(--surface-2); white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
 .cm-text a { color: var(--primary); word-break: break-all; }
 .cm-text .stk { width: 36px; height: 36px; vertical-align: -11px; }
 /* 只发表情包：去掉气泡，图放大到 96px */
@@ -312,6 +312,21 @@ body.chat-mode #main:has(.gr-open) { max-width:1800px; }
 .cm-ref-pic { display: inline-flex; align-items: center; gap: 3px; flex: none; font-style: italic; }
 .cm-ref:hover, .cm-ref:hover strong { color: var(--text); }
 .cm-ref:hover { border-left-color: var(--text-3); }
+
+/* 自己的头像、正文、引用与附件作为同一条消息靠右；正文仍按正常方向排版。 */
+.cm-pane[data-chat-own-right] .cm-msg.mine { flex-direction: row-reverse; --cm-bubble-corners: 12px 4px 12px 12px; }
+.im .cm-pane[data-chat-own-right] .cm-msg.mine { --cm-bubble-corners: 10px 4px 10px 10px; }
+.cm-pane[data-chat-own-right] .cm-msg.mine > .cm-main { align-items: flex-end; }
+.cm-pane[data-chat-own-right] .cm-msg.mine .cm-head { flex-direction: row-reverse; }
+.cm-pane[data-chat-own-right] .cm-msg.mine :is(.cm-ref-row, .cm-rx) { justify-content: flex-end; }
+.cm-pane[data-chat-own-right] .cm-msg.mine .cm-ref {
+  margin: 0 0 2px; max-width: min(560px, 100%); border-left: 0; border-right: 2px solid var(--line); border-radius: 5px 0 0 5px;
+}
+.cm-pane[data-chat-own-right] .cm-msg.mine .cm-ref:hover { border-right-color: var(--text-3); }
+.cm-pane[data-chat-own-right] .cm-msg.mine .cm-ref > :is(strong, .cm-ref-pic) {
+  min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
 /* 撤回：不当一条正经消息显示，缩成一行小灰字居中，像系统提示 */
 .cm-gone { font-size: 11px; color: var(--text-3); opacity: .7; text-align: center; }
 .cm-msg.gone { padding-top: 0 !important; padding-bottom: 0 !important; min-height: 0; }
@@ -807,7 +822,7 @@ body.chat-mode #main { padding-bottom: 0; }
 .im .cm-pane { background: var(--im-chat); }
 .im .cm-msg { padding: 6px 20px; }
 .im .cm-msg:hover { background: var(--im-hover); }
-.im .cm-text { background: var(--im-bubble); border-radius: 4px 10px 10px 10px; }
+.im .cm-text { background: var(--im-bubble); border-radius: var(--cm-bubble-corners, 4px 10px 10px 10px); }
 .im .cm-name { font-weight: 500; }
 .im .cm-tag { background: #FFF3E0; color: #D46B08; }
 .im .cm-compose { margin: 0 16px 14px; border-radius: 10px; }

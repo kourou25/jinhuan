@@ -7570,12 +7570,21 @@ function bossDoc() {
 
 // 消息工具栏：手机长按消息出，点别处收；电脑鼠标停 1 秒才出，移走就收。小窗的 document 也要挂一份
 const TOOL_SEL = '.im-msg, .cm-msg:not(.pending):not(.gone)'
-// 工具栏贴着消息内容的右边出（不再钉在整行最右边，宽屏上鼠标够不着）
+// 工具栏靠着消息正文，自己的消息靠右时把工具栏放在正文左边。
 function placeTools(msg) {
   const t = msg.querySelector(':scope > .cm-tools')
   const main = msg.querySelector(':scope > .cm-main')
   if (!t || !main) return
   const mr = msg.getBoundingClientRect()
+  if (msg.classList.contains('mine') && msg.closest('[data-chat-own-right]')) {
+    const body = main.querySelector(':scope > :not(.cm-head, .cm-ref-row)') || main
+    const bounds = body.getBoundingClientRect()
+    const before = bounds.left - mr.left - t.offsetWidth - 6
+    t.style.left = (before >= 8 ? before : Math.max(8, bounds.right - mr.left - t.offsetWidth)) + 'px'
+    t.style.right = 'auto'
+    t.style.top = before >= 8 ? bounds.top - mr.top + 'px' : ''
+    return
+  }
   let right = 0
   for (const k of main.children) right = Math.max(right, k.getBoundingClientRect().right)
   const left = Math.max(48, Math.min(right - mr.left + 6, msg.clientWidth - t.offsetWidth - 8))
@@ -10062,7 +10071,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     finally {bagBusy=false;if(bagQueued){bagQueued=false;refreshBagBadge(true)}}
   }
   const chatColumn = h('div', { class:'cm-chat-column' }, noticeEl, rafflePin, stage, compose)
-  const el = h('div', { class: 'cm-pane' }, h('div',{class:'cm-guess-bar'},bagOpen,guessOpen), chatColumn)
+  const el = h('div', { class: 'cm-pane', 'data-chat-own-right': chatOwnRight() }, h('div',{class:'cm-guess-bar'},bagOpen,guessOpen), chatColumn)
   onRemoval(el,attachChatMediaScale(el,{uid:S.me?.id,scroller,list}))
   if(g.id===1){const invite=new URL(targetDocument.defaultView.location.href);if(['arena','drawing'].includes(invite.searchParams.get('game')))queueMicrotask(()=>{if(!st.destroyed)openGameMode(invite.searchParams.get('game'),invite.searchParams.get('room')||'')})}
   const syncBagReminder=(event)=>{
@@ -11954,12 +11963,12 @@ async function groupPanel(g, { outside, section, memberSort = 'online' } = {}) {
       {id:'requests',label:'移出与申请',keywords:'审批 同意 拒绝 退出 移出 拉回 申请',available:()=>admin,nodes:[outsideBox]},
       {id:'resources',label:'水群榜',keywords:'水群 早起 夜聊 排名 榜单',nodes:[h('button',{class:'btn sm',type:'button',onclick:()=>chatRankPanel(g)},'水群榜 · 消息 / 早起 / 夜聊')]},
       {id:'anon',label:'匿名身份',keywords:'匿名 角色 系列 真名 实名 头像',available:()=>!!findGroup(g.id)?.anon,nodes:[anonSec]},
-      {id:'preferences',label:'我的偏好',keywords:'置顶 默认 进入 免打扰 红包 提醒 离开 滚动 气泡 动画 装扮 隐藏 媒体 图片 视频 缩小',nodes:[
+      {id:'preferences',label:'我的偏好',keywords:'置顶 默认 进入 免打扰 红包 提醒 离开 滚动 气泡 动画 装扮 隐藏 媒体 图片 视频 缩小 消息 布局 靠右 左侧',nodes:[
         h('label',{class:'deco-pref-toggle'},pinnedInput,h('span',null,'置顶此群'),pinnedState),
         h('p',{class:'muted sm'},'每个账号可置顶一个群，跨设备同步。置顶群排在最前，打开群聊时默认进入。'),
         h('label',{class:'deco-pref-toggle'},mutedInput,h('span',null,'消息免打扰'),mutedState),
         h('p',{class:'muted sm'},'只影响当前账号在本群的提醒，跨设备同步；开启后只有 @ 我的消息计数和提醒。'),packetBagReminderSettings(g.id),
-        h('h4',null,'本浏览器的阅读与装扮显示'),h('p',{class:'muted sm'},'下列设置立即生效，仅保存在本浏览器。阅读设置用于全部群聊，装扮屏蔽也用于帖子。'),awaySettings(),chatAutoSettings(),chatLinkSettings(),chatMediaScaleSettings({uid:S.me?.id,h,onRemoval}),decoHideSettings()]},
+        h('h4',null,'本浏览器的阅读与装扮显示'),h('p',{class:'muted sm'},'下列设置立即生效，仅保存在本浏览器。阅读设置用于全部群聊，装扮屏蔽也用于帖子。'),chatOwnRightSettings(),awaySettings(),chatAutoSettings(),chatLinkSettings(),chatMediaScaleSettings({uid:S.me?.id,h,onRemoval}),decoHideSettings()]},
       {id:'manage',label:'退出与管理',keywords:'退出 退群 解散 删除',nodes:[danger]},
     ]})
     if(section)categories.select(section)
@@ -13957,7 +13966,7 @@ function meSettings(section, initialTrial=null, initialDecoCategory) {
       } }, '保存')))],
     ['blur', '模糊 / 群聊', 'image', () => h('section', { class: 'set-sec' }, h('h3', null, '模糊 / 打码的图'),
       field('点一下的时候', mask, '帖子和打码图片按此设置；群聊模糊媒体始终在原处揭开或恢复，右键可选择放大查看。'),
-      awaySettings(),
+      chatOwnRightSettings(), awaySettings(),
       chatAutoSettings(), chatLinkSettings())],
     ['other', '其他', 'more', () => h('section', { class: 'set-sec' }, h('h3', null, '其他'),
       h('label', { class: 'set-check' }, dock, '右下角显示悬浮群聊'),
@@ -13982,6 +13991,23 @@ function meSettings(section, initialTrial=null, initialDecoCategory) {
   const want = typeof section === 'string' ? section : localStorage.getItem('setTab')
   go(secs.some((x) => x[0] === want) ? want : 'profile')
   dock.addEventListener('change', () => { saveDock({ on: dock.checked }); dockSync() })
+}
+
+const chatOwnRight = () => localStorage.getItem('chatOwnRight') !== 'off'
+function updateChatOwnRight() {
+  const right = chatOwnRight()
+  for (const pane of CHAT.panes) {
+    pane.el.toggleAttribute('data-chat-own-right', right)
+    for (const row of pane.el.querySelectorAll('.cm-msg.tools, .cm-msg:has(.cm-tools:focus-within)')) placeTools(row)
+  }
+}
+window.addEventListener('storage', (e) => { if (e.key === 'chatOwnRight' || e.key === null) updateChatOwnRight() })
+function chatOwnRightSettings() {
+  const input = h('input', { type: 'checkbox', checked: chatOwnRight(), onchange: () => {
+    localStorage.setItem('chatOwnRight', input.checked ? 'on' : 'off')
+    updateChatOwnRight()
+  } })
+  return h('label', { class: 'set-check' }, input, '群聊里自己的消息靠右显示')
 }
 
 // 来新消息时要不要自动滚到最新
