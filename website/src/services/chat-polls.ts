@@ -8,6 +8,8 @@ export type PollInput = { id: string; gid: number; uid: number; question: string
 export const chatActivityMember = `EXISTS(SELECT 1 FROM chat_members cm WHERE cm.group_id=p.group_id AND cm.user_id=?2
  AND m.created_at>=cm.joined_at AND m.id>=${CHAT_HISTORY_FLOOR}) AND NOT EXISTS(SELECT 1 FROM chat_bans WHERE group_id=p.group_id AND user_id=?2)`
 
+export const rollcallIsLive=(table:string)=>`${table}.closed_at IS NULL AND (${table}.ends_at IS NULL OR ${table}.ends_at>unixepoch())`
+
 export function pollInsert(db: DB, p: PollInput) {
   return db.prepare(`INSERT OR IGNORE INTO chat_polls(id,group_id,creator_id,question,options,anonymous,kind,created_at,ends_at)
   SELECT ?1,g.id,?3,?4,?5,?6,?7,?8,?9 FROM chat_groups g WHERE g.id=?2 AND

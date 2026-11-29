@@ -4748,6 +4748,7 @@ CREATE TABLE chat_poll_votes (
   poll_id TEXT NOT NULL REFERENCES chat_polls(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id),
   choice INTEGER NOT NULL CHECK (choice >= 0),
+  revised INTEGER NOT NULL DEFAULT 0 CHECK (revised IN (0,1)),
   PRIMARY KEY (poll_id,user_id)
 ) WITHOUT ROWID;
 CREATE INDEX chat_poll_votes_user ON chat_poll_votes(user_id);
@@ -4780,6 +4781,7 @@ CREATE TABLE chat_rollcalls (
   closed_at INTEGER
 );
 CREATE INDEX chat_rollcalls_group ON chat_rollcalls(group_id);
+CREATE INDEX chat_rollcalls_active ON chat_rollcalls(group_id,ends_at) WHERE closed_at IS NULL;
 CREATE INDEX chat_rollcalls_creator ON chat_rollcalls(creator_id,created_at);
 CREATE UNIQUE INDEX chat_rollcall_message_ref ON chat_messages(system_ref) WHERE system_kind='chat_rollcall';
 CREATE TABLE chat_rollcall_entries (

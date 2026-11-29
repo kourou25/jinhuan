@@ -22,6 +22,7 @@ const session=uid=>`chat-activity-fixture-${uid}`
 let child,logs=''
 const post=(body,status=200)=>({method:'POST',body,status})
 const del=(status=200)=>({method:'DELETE',status})
+const patch=(body,status=200)=>({method:'PATCH',body,status})
 const member=(gid,uid,at=0)=>db.prepare('INSERT INTO chat_members(group_id,user_id,joined_at) VALUES(?,?,unixepoch()+?)').run(gid,uid,at)
 const msg=(id)=>db.prepare('SELECT id FROM chat_messages WHERE system_ref=?').get(id).id
 const expire=(id)=>db.prepare('UPDATE chat_polls SET ends_at=unixepoch()-1 WHERE id=?').run(id)
@@ -56,6 +57,7 @@ try {
   assert.ok(first.options.every(o=>!('count' in o)&&!('voters' in o)))
   assert.ok(!('count' in first.options[0]))
   await api(`/chat/polls/${review}/vote`,702,post({choice:0},403))
+  await api(`/chat/polls/${review}/vote`,702,patch({choice:0},403))
   await api(`/chat/polls/${review}/vote`,711,post({choice:0},404))
   await api(`/chat/polls/${review}/end`,702,post(undefined,403))
   await api('/memes',702,post({kind:'text',title:'待审核',tags:'死如秋叶',autumn_tag_ids:[submitted.id]},400))
@@ -77,6 +79,7 @@ try {
   assert.equal(tally.tag_state,'approved');assert.deepEqual(tally.options.map(o=>o.count),[4,3]);assert.ok(tally.options.every(o=>!('voters' in o)))
   assert.ok(!JSON.stringify(tally).includes('fixture-'))
   await api(`/chat/polls/${review}/vote`,710,post({choice:0},409))
+  await api(`/chat/polls/${review}/vote`,703,patch({choice:1},409))
   for(const [applicant,ups,downs] of [[713,3,0],[714,4,4]]){
     const tag=await api('/autumn/tags',applicant,post({name:`终审${applicant}`})),id=msg(tag.id)
     for(let i=0;i<ups+downs;i++)await api(`/chat/polls/${id}/vote`,701+i,post({choice:i<ups?0:1}))
@@ -96,21 +99,36 @@ try {
   await api('/autumn/tags/'+submitted.id,702,del())
   assert.deepEqual((await api(`/autumn/leap/posts/${leap.pid}`,703)).post.autumn_tags.map(t=>t.id),['4i'])
 
-  const named={request_id:randomUUID(),question:'实名投票',options:['同意','不同意'],minutes:10,anonymous:false}
+  const named={request_id:randomUUID(),question:'实名投票',options:['同意','不同意','弃权'],minutes:10,anonymous:false}
   await api('/chat/groups/1/polls',702,post(named,400))
   await api('/chat/groups/8/polls',711,post(named,403))
   const {message_id:id}=await api('/chat/groups/8/polls',701,post(named))
   assert.equal((await api('/chat/groups/8/polls',701,post(named))).message_id,id)
   assert.equal(db.prepare('SELECT count(*) n FROM chat_messages WHERE system_ref=?').get(named.request_id).n,1)
   assert.equal(db.prepare('SELECT count(*) n FROM chat_poll_recipients WHERE poll_id=?').get(named.request_id).n,11)
+  await api(`/chat/polls/${id}/vote`,703,patch({choice:0},409))
   await api(`/chat/polls/${id}/vote`,703,post({choice:0}))
   assert.deepEqual((await api(`/chat/polls/${id}`,703)).options[0].voters,[{username:'fixture-703',name:'fixture-703'}])
+  assert.equal((await api(`/chat/polls/${id}`,703)).can_change_vote,true)
+  const racingEdits=await Promise.all([1,2].map(choice=>fetch(origin+`/api/chat/polls/${id}/vote`,{method:'PATCH',headers:{origin,cookie:'sid='+session(703),'content-type':'application/json'},body:JSON.stringify({choice})}).then(r=>r.status)))
+  assert.deepEqual(racingEdits.sort(),[200,409])
+  const finalVote=await api(`/chat/polls/${id}`,703)
+  assert.equal(finalVote.can_change_vote,false);assert.equal(finalVote.options[0].count,0)
+  assert.equal(finalVote.options[finalVote.my_vote].count,1)
+  await api(`/chat/polls/${id}/vote`,703,patch({choice:finalVote.my_vote}))
+  await api(`/chat/polls/${id}/vote`,703,patch({choice:0},409))
   await api(`/chat/polls/${id}/end`,703,post(undefined,403));await api(`/chat/polls/${id}/end`,701,post())
   assert.equal((await api(`/chat/polls/${id}`,704)).ended_early,true)
 
   const request={request_id:randomUUID(),topic:'周末活动接龙',capacity:2,minutes:10}
-  const roll=(await api('/chat/groups/8/rollcalls',702,post(request))).message_id
-  assert.equal((await api('/chat/groups/8/rollcalls',702,post(request))).message_id,roll)
+  const startRoll=(uid,data)=>fetch(origin+'/api/chat/groups/8/rollcalls',{method:'POST',headers:{origin,cookie:'sid='+session(uid),'content-type':'application/json'},body:JSON.stringify(data)})
+  const reserve={...request,request_id:randomUUID()}
+  const starts=await Promise.all([startRoll(702,request),startRoll(705,reserve)])
+  assert.deepEqual(starts.map(r=>r.status).sort(),[200,409]);const organizer=starts[0].ok?702:705,active=starts[0].ok?request:reserve
+  const roll=(await starts.find(r=>r.ok).json()).message_id
+  await api('/chat/groups/9/rollcalls',711,post({...request,request_id:randomUUID()}))
+  assert.equal((await api('/chat/groups/8/activities?kind=rollcalls',704)).rollcall_in_progress,true)
+  assert.equal((await api('/chat/groups/8/rollcalls',organizer,post(active))).message_id,roll)
   await api(`/chat/rollcalls/${roll}`,711,{status:404})
   await api(`/chat/rollcalls/${roll}/join`,703,post({text:'我也来'}))
   await api(`/chat/rollcalls/${roll}/join`,704,post({}))
@@ -120,13 +138,20 @@ try {
   const contested=await Promise.allSettled([705,706].map(uid=>fetch(origin+`/api/chat/rollcalls/${roll}/join`,{method:'POST',headers:{origin,cookie:'sid='+session(uid),'content-type':'application/json'},body:'{}'}).then(r=>r.status)))
   assert.deepEqual(contested.map(r=>r.value).sort(),[200,409])
   assert.equal((await api(`/chat/rollcalls/${roll}`,704)).my_order,1)
-  await api(`/chat/rollcalls/${roll}/end`,704,post(undefined,403));await api(`/chat/rollcalls/${roll}/end`,702,post())
+  const afterRace=await api(`/chat/rollcalls/${roll}`,704)
+  const winner=Number(afterRace.entries[1].name.slice('fixture-'.length))
+  await api(`/chat/rollcalls/${roll}/join`,winner,del())
+  await api(`/chat/rollcalls/${roll}/join`,703,post({text:'重新参加'}))
+  const rejoined=await api(`/chat/rollcalls/${roll}`,703)
+  assert.equal(rejoined.my_order,2);assert.equal(rejoined.entries[1].text,'重新参加')
+  await api(`/chat/rollcalls/${roll}/end`,704,post(undefined,403));await api(`/chat/rollcalls/${roll}/end`,organizer,post())
   assert.ok((await api(`/chat/rollcalls/${roll}`,704)).closed)
   await api(`/chat/rollcalls/${roll}/join`,704,del(409))
   assert.ok((await api('/chat/groups/8/activities?kind=rollcalls',704)).items.some(x=>x.id===roll&&x.closed))
-  const expiry=await api('/chat/groups/8/rollcalls',703,post({...request,request_id:randomUUID(),capacity:null}))
+  const expiry=await api('/chat/groups/8/rollcalls',organizer,post({...request,request_id:randomUUID(),capacity:null}))
   db.prepare('UPDATE chat_rollcalls SET ends_at=unixepoch()-1 WHERE id=(SELECT system_ref FROM chat_messages WHERE id=?)').run(expiry.message_id)
   await api(`/chat/rollcalls/${expiry.message_id}/join`,704,post({},409))
+  await api('/chat/groups/8/rollcalls',organizer,post({...request,request_id:randomUUID(),capacity:null,minutes:undefined}))
   console.log('群投票、站内待办、标签审核和群接龙 HTTP 验证通过')
 } catch(e){console.error(logs);throw e}
 finally {

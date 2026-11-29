@@ -51,8 +51,8 @@ export function createChatActivities({pane,chat,scroller,openers,group,h,icon,ap
     try {
       const d=await api(`/chat/groups/${group.id}/activities?kind=${kind}`)
       if(!replace(rev))return
-      content.replaceChildren(h('div',{class:'ca-actions'},button('刷新',list),button('发起'+LABEL[kind],()=>create(d.anonymous_only),true)),
-        d.items.length?h('ul',{class:'ca-list'},d.items.map(x=>h('li',null,button(x.title,()=>detail(x.id)),h('small',{class:'muted'},x.closed?'已结束':x.ends_at?'截止 '+localDate(x.ends_at):'进行中')))):h('p',{class:'muted'},'这个群还没有'+LABEL[kind]))
+      content.replaceChildren(h('div',{class:'ca-actions'},button('刷新',list),!d.rollcall_in_progress&&button('发起'+LABEL[kind],()=>create(d.anonymous_only),true)),
+        d.rollcall_in_progress&&h('p',{class:'muted'},'每个群同一时间只能有一个接龙，等当前接龙结束后可发起新的。'),d.items.length?h('ul',{class:'ca-list'},d.items.map(x=>h('li',null,button(x.title,()=>detail(x.id)),h('small',{class:'muted'},x.closed?'已结束':x.ends_at?'截止 '+localDate(x.ends_at):'进行中')))):h('p',{class:'muted'},'这个群还没有'+LABEL[kind]))
     } catch(e){err(rev,e,list)}
   }
   function create(anonymousOnly) {
@@ -82,14 +82,14 @@ export function createChatActivities({pane,chat,scroller,openers,group,h,icon,ap
       h('div',{class:'ca-actions'},send),status)
     content.replaceChildren(form);title.focus()
   }
-  async function detail(id,offset=0,{quiet=false,selected=null,note=''}={}) {
+  async function detail(id,offset=0,{quiet=false,selected=null,note='',editing=false}={}) {
     const rev=++version,k=kind,url=`/chat/${k}/${id}`
     clearTimeout(timer);if(!quiet)loading()
     try {
       const d=await api(url+(offset?'?offset='+offset:''))
       if(!replace(rev))return
       const poll=k==='polls',status=h('p',{class:'muted',role:'status'}),actions=h('div',{class:'ca-actions'}),stats=h('div',{class:'ca-meta'})
-      const contentNodes=[h('div',{class:'ca-actions'},button('返回列表',list),button('刷新',()=>detail(id,offset,{quiet:true,selected,note}))),
+      const contentNodes=[h('div',{class:'ca-actions'},button('返回列表',list),button('刷新',()=>detail(id,offset,{quiet:true,selected,note,editing}))),
         h('h3',null,poll?d.question:d.topic),stats]
       let pending=false
       const change=async(path,method,body,after={})=>{
@@ -106,13 +106,19 @@ export function createChatActivities({pane,chat,scroller,openers,group,h,icon,ap
         const opts=h('div',{class:'ca-options',role:'group','aria-label':'投票选项'})
         stats.append(h('span',null,d.anonymous?'匿名投票':'实名投票'))
         if(d.kind==='autumn_tag')contentNodes.push(h('p',{class:'muted'},({approved:'审核通过',rejected:'审核未通过',deleted:'标签已撤回或删除'})[d.tag_state]||'十分钟后结算：至少四票赞成，且赞成多于反对。'))
-        if(show){
-          stats.append(h('span',null,`${total} 票`))
+        if(show)stats.append(h('span',null,`${total} 票`))
+        if(d.can_vote||(editing&&d.can_change_vote)){
+          const revising=editing&&d.can_change_vote
+          const vote=button(revising?'保存改票':'确认投票',()=>change('/vote',revising?'PATCH':'POST',{choice:selected}),true)
+          const canSave=()=>selected!==null&&(!revising||selected!==d.my_vote)
+          vote.disabled=!canSave()
+          opts.append(...d.options.map((x,i)=>h('label',{class:'ca-choice'},h('input',{type:'radio',name:'chat-poll-'+id,checked:i===selected,onchange:()=>{selected=i;vote.disabled=!canSave()}}),x.name)))
+          actions.append(vote)
+          if(revising)actions.append(button('保留原票',()=>detail(id,offset,{quiet:true})))
+        }else if(show){
           opts.append(...d.options.map((x,i)=>h('div',{class:'ca-result'},h('div',null,h('strong',null,x.name,i===d.my_vote?' · 你的选择':''),h('span',null,`${x.count} 票`)),
             h('progress',{value:x.count,max:total||1,'aria-label':x.name+'票数'}),x.voters?.length&&h('small',{class:'muted'},x.voters.map(v=>v.name===v.username?v.name:`${v.name} (@${v.username})`).join('、')))))
-        }else if(d.can_vote){
-          opts.append(...d.options.map((x,i)=>h('label',{class:'ca-choice'},h('input',{type:'radio',name:'chat-poll-'+id,checked:i===selected,onchange:()=>{selected=i;vote.disabled=false}}),x.name)))
-          const vote=button('确认投票',()=>change('/vote','POST',{choice:selected}),true);vote.disabled=selected===null;actions.append(vote)
+          if(d.can_change_vote)actions.append(button('修改投票（仅一次）',()=>detail(id,offset,{quiet:true,editing:true,selected:d.my_vote})))
         }else contentNodes.push(h('p',{class:'muted'},d.kind==='autumn_tag'?'申请人及不在参与名单内的群友不能投票，结束后可看结果。':'你不在参与名单中，投票结束后可看结果。'))
         contentNodes.push(opts)
       }else{
@@ -125,7 +131,7 @@ export function createChatActivities({pane,chat,scroller,openers,group,h,icon,ap
           const input=h('input',{class:'input',maxlength:100,placeholder:'接龙内容（选填）',value:note,oninput:e=>{note=e.target.value}})
           contentNodes.push(h('label',{class:'ca-field'},'接龙内容（会带上你的群内名字）',input))
           actions.append(button('加入接龙',()=>change('/join','POST',{text:input.value},{offset:0}),true))
-        }else if(d.can_leave)actions.append(button('取消我的接龙',async()=>{if(await confirm('取消你的接龙？'))change('/join','DELETE',null,{offset:0})}))
+        }else if(d.can_leave)actions.append(button('取消我的接龙',async()=>{if(await confirm('取消你的接龙？未结束且有空位时，可以重新加入。'))change('/join','DELETE',null,{offset:0})}))
         else if(!d.closed)contentNodes.push(h('p',{class:'muted'},'人数已满'))
       }
       if(d.can_end)actions.append(button('提前结束'+LABEL[k],async()=>{if(await confirm('提前结束后，群友将无法继续参与。确认结束？'))change('/end','POST')}))
@@ -137,7 +143,7 @@ export function createChatActivities({pane,chat,scroller,openers,group,h,icon,ap
         const tick=()=>{
           if(!replace(rev)||pending||closedByUser)return
           if((!d.ends_at||Date.now()<d.ends_at*1000)&&content.contains(pane.ownerDocument.activeElement)){timer=setTimeout(tick,wait);return}
-          detail(id,offset,{quiet:true,selected,note})
+          detail(id,offset,{quiet:true,selected,note,editing})
         }
         timer=setTimeout(tick,wait)
       }

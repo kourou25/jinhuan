@@ -6,7 +6,7 @@ import { ANON_GROUP_IDS } from '../services/identity-mask'
 import { boundedJson, fail, sameOrigin } from '../lib/http'
 import { now } from '../lib/time'
 import { settleAutumnTags } from '../services/autumn-tags'
-import { activityDeadline, activityMessageId, activityRequestId, activityText, checkPollPosting, chatActivityMember, pollAnnouncement, pollInsert, pollMessage, type PollInput } from '../services/chat-polls'
+import { activityDeadline, activityMessageId, activityRequestId, activityText, checkPollPosting, chatActivityMember, pollAnnouncement, pollInsert, pollMessage, rollcallIsLive, type PollInput } from '../services/chat-polls'
 
 export const chatPolls = new Hono<Ctx>()
 const base = '/api/chat/polls/:id'
@@ -23,8 +23,9 @@ chatPolls.get('/api/chat/groups/:id/activities', async c=>{
     (p.closed_at IS NOT NULL OR COALESCE(p.ends_at<=unixepoch(),0)) closed
     FROM ${table} p JOIN chat_messages m ON m.system_kind='${system}' AND m.system_ref=p.id AND m.group_id=p.group_id
     WHERE p.group_id=?1 AND m.deleted=0 AND (${chatActivityMember}) ORDER BY closed,p.created_at DESC,m.id DESC LIMIT 20`).bind(gid,u.id).all()).results
+  const rollcall_in_progress=!poll&&!!(await c.env.DB.prepare(`SELECT 1 FROM chat_rollcalls a WHERE a.group_id=? AND ${rollcallIsLive('a')} LIMIT 1`).bind(gid).first())
   c.header('cache-control','private, no-store')
-  return c.json({items,anonymous_only:ANON_GROUP_IDS.has(gid)})
+  return c.json({items,anonymous_only:ANON_GROUP_IDS.has(gid),rollcall_in_progress})
 })
 chatPolls.post('/api/chat/groups/:id/polls', async (c) => {
   sameOrigin(c)
@@ -45,7 +46,7 @@ chatPolls.post('/api/chat/groups/:id/polls', async (c) => {
   return c.json({message_id:(await pollMessage(db,id))?.id})
 })
 
-type PollRow = {id:string;group_id:number;group_name:string;creator_id:number;anonymous:number;question:string;options:string;kind:string;ends_at:number;closed_at:number|null;eligible:number;my_vote:number|null;tag_state:string|null}
+type PollRow = {id:string;group_id:number;group_name:string;creator_id:number;anonymous:number;question:string;options:string;kind:string;ends_at:number;closed_at:number|null;eligible:number;my_vote:number|null;revised:number|null;tag_state:string|null}
 const from = `FROM chat_messages m JOIN chat_polls p ON p.id=m.system_ref AND p.group_id=m.group_id
  JOIN chat_groups g ON g.id=p.group_id`
 const visible = `m.id=?1 AND m.deleted=0 AND m.system_kind='chat_poll' AND (${chatActivityMember})`
@@ -53,9 +54,9 @@ async function getPoll(c:C,mid:number) {
   const u=needUser(c)
   return await c.env.DB.prepare(`SELECT p.*,g.name group_name,
     EXISTS(SELECT 1 FROM chat_poll_recipients r WHERE r.poll_id=p.id AND r.user_id=?2) eligible,
-    (SELECT choice FROM chat_poll_votes v WHERE v.poll_id=p.id AND v.user_id=?2) my_vote,
+    v.choice my_vote,v.revised,
     (SELECT state FROM autumn_tags WHERE poll_id=p.id) tag_state
-    ${from} WHERE ${visible}`).bind(mid,u.id).first<PollRow>() ?? fail(404,'此投票不存在或不在你的可见范围内')
+    ${from} LEFT JOIN chat_poll_votes v ON v.poll_id=p.id AND v.user_id=?2 WHERE ${visible}`).bind(mid,u.id).first<PollRow>() ?? fail(404,'此投票不存在或不在你的可见范围内')
 }
 const isClosed = (p:PollRow) => p.closed_at!==null||p.ends_at<=now()
 
@@ -76,21 +77,38 @@ chatPolls.get(base, async (c) => {
     return {name,...(results?{count:roster?.length??tally.find(r=>r.choice===choice)?.n??0}:{}),...(roster?{voters:roster}:{})}
   })
   return c.json({question:p.question,group:p.group_name,anonymous:!!p.anonymous,kind:p.kind,tag_state:p.tag_state,ends_at:p.ends_at,closed,ended_early:p.closed_at!==null&&p.kind==='general',my_vote:p.my_vote,
-    can_vote:!closed&&!!p.eligible&&p.my_vote===null,can_end:!closed&&p.kind==='general'&&p.creator_id===u.id,
+    can_vote:!closed&&!!p.eligible&&p.my_vote===null,can_change_vote:!closed&&!!p.eligible&&p.revised===0,can_end:!closed&&p.kind==='general'&&p.creator_id===u.id,
     options:choices})
 })
-chatPolls.post(base+'/vote', async (c) => {
+async function voteRequest(c:C) {
   sameOrigin(c)
   const u=needUser(c), db=c.env.DB, mid=activityMessageId(c.req.param('id')), b=await boundedJson(c,512), choice=b.choice
   const p=await getPoll(c,mid)
   if (typeof choice!=='number'||!Number.isInteger(choice)||choice<0||choice>=JSON.parse(p.options).length) return fail(400,'请选择一个有效选项')
   if (!p.eligible) fail(403,p.kind==='autumn_tag'&&p.creator_id===u.id?'不能给自己申请的标签投票':'你不在本次投票的参与名单中')
+  return {u,db,mid,choice,p}
+}
+chatPolls.post(base+'/vote', async (c) => {
+  const {u,db,mid,choice,p}=await voteRequest(c)
   if (p.my_vote===choice) return c.json({ok:true})
   if (p.my_vote!==null||isClosed(p)) fail(409,'你已投票，或投票已截止')
   const vote=await db.prepare(`INSERT OR IGNORE INTO chat_poll_votes(poll_id,user_id,choice)
     SELECT p.id,?2,?3 ${from} JOIN chat_poll_recipients r ON r.poll_id=p.id AND r.user_id=?2
     WHERE ${visible} AND p.closed_at IS NULL AND p.ends_at>unixepoch() AND (p.kind='general' OR p.creator_id<>?2)`).bind(mid,u.id,choice).run()
   if (!vote.meta.changes && (await getPoll(c,mid)).my_vote!==choice) fail(409,'你已投票，或投票已截止')
+  return c.json({ok:true})
+})
+chatPolls.patch(base+'/vote', async (c) => {
+  const {u,db,mid,choice,p}=await voteRequest(c)
+  if (p.my_vote===null) fail(409,'请先投票')
+  if (p.my_vote===choice) return c.json({ok:true})
+  if (isClosed(p)) fail(409,'投票已截止')
+  if (p.revised) fail(409,'你已经改过一次票')
+  const edited=await db.prepare(`UPDATE chat_poll_votes SET choice=?3,revised=1
+    WHERE user_id=?2 AND revised=0 AND choice<>?3 AND poll_id=(SELECT p.id ${from}
+    JOIN chat_poll_recipients r ON r.poll_id=p.id AND r.user_id=?2 WHERE ${visible}
+    AND p.closed_at IS NULL AND p.ends_at>unixepoch() AND (p.kind='general' OR p.creator_id<>?2))`).bind(mid,u.id,choice).run()
+  if (!edited.meta.changes && (await getPoll(c,mid)).my_vote!==choice) fail(409,'你已经改过一次票，或投票已截止')
   return c.json({ok:true})
 })
 chatPolls.post(base+'/end', async (c) => {

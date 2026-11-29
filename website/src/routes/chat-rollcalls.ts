@@ -5,13 +5,13 @@ import { assertCurrentAccess } from '../services/chat-access'
 import { charName, identitiesOf, isAnonGroup } from '../services/anon-identity'
 import { boundedJson, fail, sameOrigin } from '../lib/http'
 import { now } from '../lib/time'
-import { activityDeadline, activityMessageId, activityRequestId, activityText, chatActivityMember, checkPollPosting } from '../services/chat-polls'
+import { activityDeadline, activityMessageId, activityRequestId, activityText, chatActivityMember, checkPollPosting, rollcallIsLive } from '../services/chat-polls'
 
 export const chatRollcalls=new Hono<Ctx>()
 const base='/api/chat/rollcalls/:id'
 const from=`FROM chat_messages m JOIN chat_rollcalls p ON p.id=m.system_ref AND p.group_id=m.group_id JOIN chat_groups g ON g.id=p.group_id`
 const visible=`m.id=?1 AND m.deleted=0 AND m.system_kind='chat_rollcall' AND (${chatActivityMember})`
-const live=`p.closed_at IS NULL AND (p.ends_at IS NULL OR p.ends_at>unixepoch())`
+const live=rollcallIsLive('p')
 type Rollcall={id:string;group_id:number;group_name:string;creator_id:number;topic:string;ends_at:number|null;closed_at:number|null;capacity:number|null;count:number;my_order:number|null}
 const getRollcall=async(c:C,mid:number)=>await c.env.DB.prepare(`SELECT p.*,g.name group_name,
   (SELECT count(*) FROM chat_rollcall_entries WHERE rollcall_id=p.id) count,
@@ -32,12 +32,12 @@ chatRollcalls.post('/api/chat/groups/:id/rollcalls',async c=>{
     db.prepare(`INSERT OR IGNORE INTO chat_rollcalls(id,group_id,creator_id,topic,capacity,created_at,ends_at)
     SELECT ?1,g.id,?3,?4,?5,?6,?7 FROM chat_groups g WHERE g.id=?2 AND EXISTS(SELECT 1 FROM chat_members WHERE group_id=g.id AND user_id=?3)
     AND NOT EXISTS(SELECT 1 FROM chat_bans WHERE group_id=g.id AND user_id=?3)
-    AND NOT EXISTS(SELECT 1 FROM chat_rollcalls WHERE creator_id=?3 AND created_at>?6-60)`).bind(id,gid,u.id,topic,cap,at,ends),
+    AND NOT EXISTS(SELECT 1 FROM chat_rollcalls a WHERE a.group_id=g.id AND ${rollcallIsLive('a')})`).bind(id,gid,u.id,topic,cap,at,ends),
     db.prepare(`INSERT OR IGNORE INTO chat_messages(group_id,user_id,body,created_at,updated_at,system_kind,system_ref)
     SELECT group_id,creator_id,topic,created_at,created_at,'chat_rollcall',id FROM chat_rollcalls WHERE id=? AND group_id=? AND creator_id=?`).bind(id,gid,u.id),
   ])
   const message=await db.prepare(`SELECT id FROM chat_messages WHERE system_kind='chat_rollcall' AND system_ref=? AND group_id=? AND user_id=?`).bind(id,gid,u.id).first<{id:number}>()
-  if (!message) return fail(429,'发起接龙过于频繁，请一分钟后再试')
+  if (!message) return fail(409,'本群已有一个进行中的接龙，请在它结束后再发起')
   return c.json({message_id:message.id})
 })
 chatRollcalls.get(base,async c=>{

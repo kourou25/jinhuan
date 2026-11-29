@@ -8772,7 +8772,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     if(sideMode==='guess')guessPanel?.close()
     sideMode=kind;huancaiPanel?.close();gamePanel?.close()
     try {
-      activityLoading ||= import('/chat-activities.js?v=a85bca7b').then(({createChatActivities})=>{
+      activityLoading ||= import('/chat-activities.js?v=da0a7368').then(({createChatActivities})=>{
         if(!st.destroyed)activityPanel=createChatActivities({pane:el,chat:chatColumn,scroller,openers:{polls:pollsOpen,rollcalls:rollcallsOpen},group:g,h,icon,api,toast,confirm:window.siteConfirm,onSent:()=>{poll();loadNotifs()}})
       }).catch(error=>{activityLoading=null;throw error})
       await activityLoading
