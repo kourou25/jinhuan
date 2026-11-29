@@ -3,34 +3,46 @@ if (window.siteConfirm) return
 const css = '.site-ask{max-width:min(380px,calc(100vw - 32px));width:380px;border:1px solid var(--line,#d9dfd5);border-radius:16px;padding:20px 18px 16px;background:var(--surface,#fff);color:var(--text,#172d25);box-shadow:0 24px 64px rgba(0,0,0,.22);font:inherit;font-family:var(--font,system-ui,sans-serif)}'
   + '.site-ask::backdrop{background:rgba(10,20,16,.42)}.site-ask p{margin:0 0 14px;font-size:14px;line-height:1.65;white-space:pre-line;word-break:break-word}'
   + '.site-ask input{display:block;width:100%;box-sizing:border-box;margin:0 0 14px;padding:9px 11px;border:1px solid var(--line,#d9dfd5);border-radius:10px;background:var(--surface-2,#f3f4f0);color:inherit;font:inherit;font-size:14px}'
-  + '.site-ask .site-ask-acts{display:flex;justify-content:flex-end;gap:8px}.site-ask button{min-width:72px;padding:8px 14px;border-radius:10px;border:1px solid var(--line,#d9dfd5);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}'
-  + '.site-ask button.site-ask-ok{border-color:transparent;background:var(--primary,#1f6b4f);color:var(--primary-ink,#fff)}.site-ask button:focus-visible{outline:2px solid var(--primary,#1f6b4f);outline-offset:2px}'
-let styled = false
-function ask(text, mode, value) {
+  + '.site-ask .site-ask-acts{display:flex;justify-content:flex-end;gap:8px}.site-ask button,.site-ask a.site-ask-ok{box-sizing:border-box;min-width:72px;padding:8px 14px;border-radius:10px;border:1px solid var(--line,#d9dfd5);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;line-height:1.35;cursor:pointer;text-align:center;text-decoration:none}'
+  + '.site-ask .site-ask-acts .site-ask-ok{border-color:transparent;background:var(--primary,#1f6b4f);color:var(--primary-ink,#fff)}.site-ask :is(button,a):focus-visible{outline:2px solid var(--primary,#1f6b4f);outline-offset:2px}.site-ask .site-ask-url{display:block;max-height:7em;overflow:auto;overflow-wrap:anywhere;word-break:break-word;direction:ltr;unicode-bidi:isolate}'
+const styled = new WeakSet()
+function ask(text, mode, value, doc = document) {
   return new Promise((resolve) => {
-    if (!styled) { styled = true; const s = document.createElement('style'); s.textContent = css; document.head.append(s) }
-    const d = document.createElement('dialog'); d.className = 'site-ask'; d.setAttribute('aria-label', '确认')
-    const p = document.createElement('p'); p.textContent = String(text ?? '')
-    const input = mode === 'prompt' ? Object.assign(document.createElement('input'), { type: 'text', value: value == null ? '' : String(value) }) : null
-    const acts = document.createElement('div'); acts.className = 'site-ask-acts'
-    const ok = Object.assign(document.createElement('button'), { type: 'button', className: 'site-ask-ok', textContent: mode === 'alert' ? '知道了' : '确定' })
-    const no = mode === 'alert' ? null : Object.assign(document.createElement('button'), { type: 'button', textContent: '取消' })
+    if (!styled.has(doc)) { styled.add(doc); const s = doc.createElement('style'); s.textContent = css; doc.head.append(s) }
+    const external = mode === 'external'
+    const d = doc.createElement('dialog'); d.className = 'site-ask'; d.setAttribute('aria-label', external ? '打开站外链接' : '确认')
+    const p = doc.createElement('p'); p.textContent = String(text ?? '')
+    if (external) {
+      const address = doc.createElement('bdi'); address.className = 'site-ask-url'; address.textContent = value
+      p.append(address)
+    }
+    const input = mode === 'prompt' ? Object.assign(doc.createElement('input'), { type: 'text', value: value == null ? '' : String(value) }) : null
+    const acts = doc.createElement('div'); acts.className = 'site-ask-acts'
+    const ok = external
+      ? Object.assign(doc.createElement('a'), { href: value, target: '_blank', rel: 'noopener noreferrer', className: 'site-ask-ok', textContent: '继续打开' })
+      : Object.assign(doc.createElement('button'), { type: 'button', className: 'site-ask-ok', textContent: mode === 'alert' ? '知道了' : '确定' })
+    const no = mode === 'alert' ? null : Object.assign(doc.createElement('button'), { type: 'button', textContent: '取消' })
     let done = false
-    const prev = document.activeElement
+    const prev = doc.activeElement
     const end = (v) => { if (done) return; done = true; try { d.close() } catch {} d.remove(); try { prev && prev.focus && prev.focus() } catch {} resolve(v) }
     const cancel = () => end(mode === 'confirm' ? false : mode === 'prompt' ? null : undefined)
-    ok.onclick = () => end(mode === 'confirm' ? true : mode === 'prompt' ? input.value : undefined)
+    if (external) {
+      const closeAfterOpening = () => setTimeout(() => end(), 0)
+      ok.addEventListener('click', closeAfterOpening)
+      ok.addEventListener('auxclick', (e) => { if (e.button === 1) closeAfterOpening() })
+    } else ok.onclick = () => end(mode === 'confirm' ? true : mode === 'prompt' ? input.value : undefined)
     if (no) no.onclick = cancel
     d.addEventListener('cancel', (e) => { e.preventDefault(); cancel() })
     d.addEventListener('click', (e) => { if (e.target !== d) return; const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancel() })
     if (input) input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok.click() } })
     if (no) acts.append(no); acts.append(ok)
     d.append(p); if (input) d.append(input); d.append(acts)
-    document.body.append(d)
+    doc.body.append(d)
     try { d.showModal() } catch { d.setAttribute('open', '') }
-    ;(input || ok).focus(); if (input) input.select()
+    ;(external ? no : input || ok).focus(); if (input) input.select()
   })
 }
+window.siteOpenExternal = (url, doc) => { void ask(`即将前往站外：${url.host}`, 'external', url.href, doc) }
 window.siteConfirm = (text) => ask(text, 'confirm')
 window.sitePrompt = (text, value) => ask(text, 'prompt', value)
 window.siteAlert = (text) => { void ask(text, 'alert') }
@@ -58,8 +70,8 @@ import { stickerPreviews } from '/sticker-preview.js?v=472f7fbf'
 import { onRemoval, windowContent, wakeWindowContent, observeResourceDocument } from '/resource-memory.js?v=472f7fbf'
 import {focusChatBottom,focusChatMessage,captureChatScroll} from '/chat-scroll-anchor.js?v=472f7fbf'
 import {refreshMessageReference} from '/message-reference.js?v=472f7fbf'
-import { socialCards } from '/social-preview.js?v=aa6dc3bf'
-import { socialLink,socialLinks,socialMessageText,canSocialPost,isOfficialEmbed } from '/social-links.js?v=472f7fbf'
+import { socialCards } from '/social-preview.js?v=1ae4abea'
+import { socialLink,socialLinks,socialMessageText,canSocialPost,isOfficialEmbed,sameSiteHost } from '/social-links.js?v=ebf3adea'
 import { PERSONAL_TITLES as LEGACY_PERSONAL_TITLES } from '/personal-catalog.js?v=472f7fbf'
 import { PERSONAL_V2_TITLES } from '/personal-v2-catalog.js?v=472f7fbf'
 import {mediaUrl,deferChatImage,beginChatMessageFetch} from '/chat-media-load.js?v=472f7fbf'
@@ -282,11 +294,20 @@ const replyLen = (s) => [...s.replace(STICKER_RE, '□')].length
 // 整条只有 1～3 个表情包（不带字）：按大图显示，像发了一张小贴纸
 const stkOnly = (s = '') => /^\s*(\[[a-z]+:[a-z0-9_]+\]\s*){1,3}$/.test(s)
 
+function textLink(address, label) {
+  let url
+  try { url = new URL(address, location.href) } catch { return label ?? address }
+  if (url.origin === location.origin) {
+    const path = url.pathname + url.search + url.hash
+    return h('a', { href: path.startsWith('//') ? url.href : path, 'data-link': url.pathname.startsWith('/img/') ? null : '' }, label ?? path.replace(/^\/m\/(\d+)$/, 'No.$1'))
+  }
+  return h('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer' }, label ?? address)
+}
 function linkify(text) {
   const out = []
   let last = 0
   // No.1234 = 引用帖子；#词 = 标签（群聊里点了搜这个群的聊天记录，别处点了去标签页）
-  for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+|:([a-z0-9_+-]+):|\[([a-z]+):([a-z0-9_]+)\]|\*\*([^*\n]{1,200})\*\*|(?<![\w@.])@([A-Za-z0-9_][\w.-]{0,30}[\w])|(?<![\w.])No\.(\d{1,7})(?!\d)|(?<![\w#&/=])#([^\s#@，。、,.!！?？:：;；()（）[\]<>"'*`~]{1,16})/g)) {
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+|(?<![\w/.])\/img\/[^\s<>"')\]]+|:([a-z0-9_+-]+):|\[([a-z]+):([a-z0-9_]+)\]|\*\*([^*\n]{1,200})\*\*|(?<![\w@.])@([A-Za-z0-9_][\w.-]{0,30}[\w])|(?<![\w.])No\.(\d{1,7})(?!\d)|(?<![\w#&/=])#([^\s#@，。、,.!！?？:：;；()（）[\]<>"'*`~]{1,16})/g)) {
     out.push(text.slice(last, m.index))
     if (m[6]) out.push(h('a', { class: 'post-ref', href: '/m/' + m[6], 'data-link': '', title: '看这个帖子' }, 'No.' + m[6]))
     else if (m[7]) {
@@ -309,13 +330,7 @@ function linkify(text) {
       // linux.do 表情短码，直接引用其 CDN
       out.push(h('img', { class: 'emoji', src: `https://cdn.ldstatic.com/images/emoji/twemoji/${m[1]}.png`, alt: m[0], title: m[0],
         referrerpolicy: 'no-referrer', loading: 'lazy', onerror: (e) => e.target.replaceWith(m[0]) }))
-    } else if (m[0].startsWith(location.origin + '/')) {
-      // 站内链接：不新开页，交给前端路由（伪装模式下会跳到对应的楼 / 消息）
-      const path = m[0].slice(location.origin.length)
-      out.push(h('a', { href: path, 'data-link': '' }, path.replace(/^\/m\/(\d+)$/, 'No.$1')))
-    } else {
-      out.push(h('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer' }, m[0]))
-    }
+    } else out.push(textLink(m[0]))
     last = m.index + m[0].length
   }
   out.push(text.slice(last))
@@ -535,7 +550,7 @@ function mdInline(s) {
   for (const m of s.matchAll(re)) {
     out.push(linkify(s.slice(last, m.index)))
     if (m[1] != null) out.push(h('code', { class: 'md-ic' }, m[1]))
-    else if (m[2] != null) out.push(m[3].startsWith('/') ? h('a', { href: m[3], 'data-link': '' }, m[2]) : h('a', { href: m[3], target: '_blank', rel: 'noopener noreferrer' }, m[2]))
+    else if (m[2] != null) out.push(textLink(m[3], m[2]))
     else if (m[4] != null) out.push(h('del', null, mdInline(m[4])))
     else if (m[5] != null) out.push(h('strong', null, mdInline(m[5])))
     else if (m[6] != null) out.push(h('em', null, mdInline(m[6])))
@@ -7774,9 +7789,9 @@ function richBody(text = '', opts = {}) {
     last = m.index + m[0].length
   }
   out.push(richText(text.slice(last).replace(/^\n+/, ''), opts))
-  // 站内链接和 No.1234 引用都带一张预览卡，最多两张
-  const own = new RegExp(location.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/m/(\\d+)|(?<![\\w.])No\\.(\\d{1,7})(?!\\d)', 'g')
-  const ids = [...new Set([...text.replace(QUOTE_RE, '').matchAll(own)].map((x) => Number(x[1] || x[2])))].slice(0, 2)
+  // 群聊只给显式的 No.1234 引用加卡片；其他场景保留站内链接的预览。
+  const own = opts.chat ? /https?:\/\/[^\s<>"')\]]+|(?<![\w.])No\.(\d{1,7})(?!\d)/g : new RegExp(location.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/m/(\\d+)|(?<![\\w.])No\\.(\\d{1,7})(?!\\d)', 'g')
+  const ids = [...new Set([...text.replace(QUOTE_RE, '').matchAll(own)].filter((x) => x[1] || x[2]).map((x) => Number(x[1] || x[2])))].slice(0, 2)
   return [...out, ...ids.map((id) => opts.inlineRefs ? inlineQuote('m:' + id) : onebox(id))]
 }
 // 公告引用：不展示旧快照，不递归展开被引用内容里的引用。
@@ -9978,7 +9993,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     if (!x.notice) return noticeEl.replaceChildren()
     if (seen && !noticeOpen) return noticeEl.replaceChildren(h('button', { class: 'cm-notice-mini', type: 'button', title: '看群公告', onclick: () => { noticeOpen = true; drawNotice() } }, icon('pin', 'i tiny'), '公告'))
     const hasRefs = /\[quote[^\]]*(?:msg|m):\d+|No\.\d+|\/m\/\d+/.test(x.notice)
-    const text = h('div', { class: 'cm-notice-t' + (hasRefs ? ' has-refs' : ' clip2'), title: hasRefs ? '' : '点开看全部', onclick: (e) => { if (!hasRefs && !e.target.closest('a, button, .onebox')) text.classList.toggle('clip2') } }, richBody(x.notice, { md: 'lite', inlineRefs: true, groupId: g.id }))
+    const text = h('div', { class: 'cm-notice-t' + (hasRefs ? ' has-refs' : ' clip2'), title: hasRefs ? '' : '点开看全部', onclick: (e) => { if (!hasRefs && !e.target.closest('a, button, .onebox')) text.classList.toggle('clip2') } }, richBody(x.notice, { md: 'lite', inlineRefs: true, groupId: g.id, chat: true }))
     noticeEl.replaceChildren(h('div', { class: 'cm-notice', role: 'note' },
       icon('pin', 'i tiny cm-notice-i'),
       h('div', { class: 'cm-notice-main' }, h('strong', null, '群公告'), x.notice_at && h('span', { class: 'muted sm' }, ' · ' + fmtTime(x.notice_at)), text),
@@ -10137,7 +10152,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
 
 // 群聊正文里的图片直链：.png/.jpg/.jpeg/.gif/.webp、站内 /img/、linux.do / ldstatic 的上传图。只认第一个
 // only = 整条（去掉空白）就是这个链接
-const LINK_IMG_RE = /(?:https?:\/\/[^\s<>"')\]]+|(?<![\w/.])\/img\/[^\s<>"')\]]+)/gi
+const LINK_IMG_RE = /https?:\/\/[^\s<>"')\]]+/gi
 const LD_HOST = /(^|\.)(linux\.do|ldstatic\.com)$/i
 function bodyImgUrl(body) {
   const text = stripQuotes(body)
@@ -10145,15 +10160,14 @@ function bodyImgUrl(body) {
     const raw = m[0].replace(/[.,，。!！?？;；:：]+$/, '')
     let u
     try { u = new URL(raw, location.origin) } catch { continue }
-    const same = u.origin === location.origin
-    const ok = /\.(png|jpe?g|gif|webp)$/i.test(u.pathname) || (same && u.pathname.startsWith('/img/'))
+    const ok = /\.(png|jpe?g|gif|webp)$/i.test(u.pathname)
       || (LD_HOST.test(u.hostname) && /^\/(uploads|original|optimized)\//.test(u.pathname))
-    if (!ok || !/^https?:$/.test(u.protocol)) continue
-    return { url: same ? u.pathname + u.search : u.href, only: text.trim() === m[0].trim() }
+    if (!ok || !/^https?:$/.test(u.protocol) || sameSiteHost(u.hostname, location.hostname)) continue
+    return { url: u.href, only: text.trim() === m[0].trim() }
   }
   return null
 }
-// 直链图预览：站内直接加载；linux.do / ldstatic 先直连，不行走 /ext 代理（服务端 EXT_HOSTS 白名单）；
+// 外部直链图预览：linux.do / ldstatic 先直连，不行走 /ext 代理（服务端 EXT_HOSTS 白名单）；
 // 其它外站直连 + no-referrer，加载失败就退回成一个普通链接。点开看大图
 function linkImg(url, extra) {
   const ext = /^https?:\/\//.test(url)
@@ -10375,7 +10389,7 @@ function chatMsg(m, { cont, pane, pending } = {}) {
     if(excerpt)body.push(h('div',{class:'cm-text cm-novel-outer'},novelExcerptCard(excerpt,h),edited))
     if (botMessage) body.push(h('div', { class: 'cm-text cm-bot-text' }, m.body))
     else if (!excerpt && (!m.redpack || m.redpack.shared) && displayBody && !lnk?.only) body.push(h('div', stkOnly(displayBody) ? { class:'cm-text stk-only' } : bubbleView(m.user, 'cm-text','chat',false,m.id),
-      (raffleOf(m.user)||personalOf(m.user,'chat')) ? h('span', { class:'ds-copy rt-copy' }, richBody(displayBody, { md:'lite' }), edited) : [richBody(displayBody, { md: 'lite' }), edited]))
+      (raffleOf(m.user)||personalOf(m.user,'chat')) ? h('span', { class:'ds-copy rt-copy' }, richBody(displayBody, { md:'lite', chat:true }), edited) : [richBody(displayBody, { md: 'lite', chat: true }), edited]))
     if (lnk) body.push(linkImg(lnk.url, lnk.only && edited))
     if (m.media_expired) body.push(h('div', { class:'cm-gone', role:'note' }, '附件已超过七天，无法查看'))
     if (previews && !pending && !excerpt) body.push(...socialCards(m,{h,api,onRemoval,onOpenMedia:openSocialMedia,renderVideo:im=>mediaVideo(im),imageLink:lnk?.url,onPost:(anchor,index)=>m.meme_id?navigate('/m/'+m.meme_id):chatToPost(m,pane,anchor,'social-post-'+m.id,index)}))
@@ -11776,7 +11790,7 @@ async function groupPanel(g, { outside, section, memberSort = 'online' } = {}) {
   }
   const noticeSec = () => {
     const x = findGroup(g.id) || {}
-    if (!admin) return x.notice ? h('div', { class: 'gp-sec' }, h('h3', { class: 'gp-h' }, '群公告'), h('div', { class: 'gp-notice' }, richBody(x.notice, { md: 'lite', inlineRefs: true, groupId: g.id }))) : h('p',{class:'muted'},'本群暂未设置公告。')
+    if (!admin) return x.notice ? h('div', { class: 'gp-sec' }, h('h3', { class: 'gp-h' }, '群公告'), h('div', { class: 'gp-notice' }, richBody(x.notice, { md: 'lite', inlineRefs: true, groupId: g.id, chat: true }))) : h('p',{class:'muted'},'本群暂未设置公告。')
     const ta = h('textarea', { class: 'input', rows: 4, maxlength: 1000, 'aria-label':'群公告', placeholder: '写点群规、活动、提醒…（留空就是不要公告）；写 No.1234 引用帖子' }, x.notice || '')
     return h('div', { class: 'gp-sec' }, field('群公告', ta, '改了之后，所有人进群都会在顶上看到一次'),
       h('div', { class: 'row-end' },
@@ -11945,7 +11959,7 @@ async function groupPanel(g, { outside, section, memberSort = 'online' } = {}) {
         h('p',{class:'muted sm'},'每个账号可置顶一个群，跨设备同步。置顶群排在最前，打开群聊时默认进入。'),
         h('label',{class:'deco-pref-toggle'},mutedInput,h('span',null,'消息免打扰'),mutedState),
         h('p',{class:'muted sm'},'只影响当前账号在本群的提醒，跨设备同步；开启后只有 @ 我的消息计数和提醒。'),packetBagReminderSettings(g.id),
-        h('h4',null,'本浏览器的阅读与装扮显示'),h('p',{class:'muted sm'},'下列设置立即生效，仅保存在本浏览器。阅读设置用于全部群聊，装扮屏蔽也用于帖子。'),awaySettings(),chatAutoSettings(),chatLinkPreviewSettings(),chatMediaScaleSettings({uid:S.me?.id,h,onRemoval}),decoHideSettings()]},
+        h('h4',null,'本浏览器的阅读与装扮显示'),h('p',{class:'muted sm'},'下列设置立即生效，仅保存在本浏览器。阅读设置用于全部群聊，装扮屏蔽也用于帖子。'),awaySettings(),chatAutoSettings(),chatLinkSettings(),chatMediaScaleSettings({uid:S.me?.id,h,onRemoval}),decoHideSettings()]},
       {id:'manage',label:'退出与管理',keywords:'退出 退群 解散 删除',nodes:[danger]},
     ]})
     if(section)categories.select(section)
@@ -12142,6 +12156,8 @@ async function chatPopout(g0, { pip = false } = {}) {
   doc.addEventListener('pointerdown', popOutside)
   const closeOwnPop = () => { if (POP?.el.ownerDocument === doc) closePop() }
   win.addEventListener('resize', closeOwnPop)
+  doc.addEventListener('click', confirmChatExternalLink, true)
+  doc.addEventListener('auxclick', confirmChatExternalLink, true)
   doc.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-link]')
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
@@ -13400,6 +13416,8 @@ function renderPage(path, search) {
 }
 
 window.addEventListener('popstate', () => { S.popNav = true; try { route() } finally { S.popNav = false } })
+document.addEventListener('click', confirmChatExternalLink, true)
+document.addEventListener('auxclick', confirmChatExternalLink, true)
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-link]')
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
@@ -13940,7 +13958,7 @@ function meSettings(section, initialTrial=null, initialDecoCategory) {
     ['blur', '模糊 / 群聊', 'image', () => h('section', { class: 'set-sec' }, h('h3', null, '模糊 / 打码的图'),
       field('点一下的时候', mask, '帖子和打码图片按此设置；群聊模糊媒体始终在原处揭开或恢复，右键可选择放大查看。'),
       awaySettings(),
-      chatAutoSettings(), chatLinkPreviewSettings())],
+      chatAutoSettings(), chatLinkSettings())],
     ['other', '其他', 'more', () => h('section', { class: 'set-sec' }, h('h3', null, '其他'),
       h('label', { class: 'set-check' }, dock, '右下角显示悬浮群聊'),
       h('button', { class: 'btn btn-ghost sm', type: 'button', onclick: () => { close(); startGuide(true) } }, '重新看一遍新手引导'))],
@@ -13969,12 +13987,28 @@ function meSettings(section, initialTrial=null, initialDecoCategory) {
 // 来新消息时要不要自动滚到最新
 const chatAuto = () => localStorage.getItem('chatAuto') || 'near'
 const chatLinkPreviews = () => localStorage.getItem('chatLinkPreviews') !== 'off'
-function chatLinkPreviewSettings() {
+const chatConfirmExternal = () => localStorage.getItem('chatConfirmExternal') !== 'off'
+function confirmChatExternalLink(e) {
+  if (e.defaultPrevented || e.button !== (e.type === 'auxclick' ? 1 : 0)) return
+  const anchor = e.target.closest?.('a[href]')
+  if (!anchor?.closest('.cm-msg, .cm-notice-t, .gp-notice') || !chatConfirmExternal()) return
+  let url
+  try { url = new URL(anchor.getAttribute('href'), location.href) } catch { return }
+  if (!/^https?:$/.test(url.protocol) || sameSiteHost(url.hostname, location.hostname)) return
+  e.preventDefault()
+  window.siteOpenExternal(url, anchor.ownerDocument)
+}
+function chatLinkSettings() {
   const input=h('input',{type:'checkbox',checked:chatLinkPreviews(),onchange:()=>{
     localStorage.setItem('chatLinkPreviews',input.checked?'on':'off')
     for (const pane of CHAT.panes) pane.redrawLinkPreviews()
   }})
-  return h('label',{class:'set-check'},input,'显示群聊链接预览（含 B 站播放器）')
+  const confirm=h('input',{type:'checkbox',checked:chatConfirmExternal(),onchange:()=>{
+    localStorage.setItem('chatConfirmExternal',confirm.checked?'on':'off')
+  }})
+  return h('div',null,
+    h('label',{class:'set-check'},input,'显示群聊站外链接预览（含 B 站播放器）'),
+    h('label',{class:'set-check'},confirm,'打开群聊站外链接前确认'))
 }
 function chatAutoSettings() {
   const box = h('div', { class: 'segs small', role: 'radiogroup', 'aria-label': '来新消息时自动滚动' })

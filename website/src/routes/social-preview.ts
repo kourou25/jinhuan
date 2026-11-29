@@ -11,8 +11,7 @@ import {weiboMediaUrl} from '../services/social-weibo'
 import {instagramMediaUrl} from '../services/social-instagram'
 import {fetchSocialVideo,SocialVideoError} from '../services/social-video'
 import {postShareLink} from '../services/social-post'
-import {emptyLinkPreview,fetchWebLinkCover,fetchWebLinkPreview,previewText,samePreviewHost} from '../services/web-link-preview'
-import {hiddenCircle,seesCircle} from '../services/circle-tag'
+import {fetchWebLinkCover,fetchWebLinkPreview} from '../services/web-link-preview'
 import {EXT_SAFE_HEADERS} from '../services/ext-proxy'
 const failedMedia=new Map<string,number>()
 export async function socialMediaResponse(c:C,url:string,kind:'image'|'video',provider='x',alternates:string[]=[]){
@@ -93,29 +92,20 @@ socialPreview.get('/api/chat/messages/:id/preview/bilibili',async c=>{
 })
 async function webLinkSource(c:C){
  const {u,body,index}=await sourceMessage(c)
- const link=webPreviewLinks(body)[index]
- if(!link)fail(400,'该消息没有可预览的网页链接')
- return {u,link,index,siteHost:new URL(c.req.url).hostname}
+ const siteHost=new URL(c.req.url).hostname
+ const link=webPreviewLinks(body,siteHost)[index]
+ return {u,link,index,siteHost}
 }
 socialPreview.get('/api/chat/messages/:id/preview/link',async c=>{
- const {u,link,index,siteHost}=await webLinkSource(c)
- const url=new URL(link.url)
- if(samePreviewHost(url.hostname,siteHost)){
-  c.header('Cache-Control','no-store')
-  const post=/^\/m\/([1-9]\d*)\/?$/.exec(url.pathname)
-  if(post&&(await hiddenCircle(c.env.DB)).ids.has(Number(post[1]))&&!await seesCircle(c.env,u))return c.json(emptyLinkPreview(link))
-  const row=post ? await c.env.DB.prepare('SELECT title,content FROM memes WHERE id=? AND hidden=0')
-    .bind(post[1]).first<{title:string;content:string}>() : null
-  return c.json(row?{title:previewText(row.title||'',104)||'尽欢帖子',description:previewText((row.content||'')
-    .replace(/\[(details|spoiler)(?:="[^"]*")?\][\s\S]*?\[\/\1\]/gi,' '),180),siteName:'尽欢',available:true}:emptyLinkPreview(link))
- }
+ const {u,link,index}=await webLinkSource(c)
+ if(!link)fail(400,'该消息没有可预览的站外链接')
  const {title,description,available,siteName,published,host,image}=await cachedSocialPreview(c,u,link)
  return c.json({title,description,available,siteName,published,host,
   cover: image ? `/api/chat/messages/${c.req.param('id')}/preview/link/cover?index=${index}` : undefined})
 })
 socialPreview.get('/api/chat/messages/:id/preview/link/cover',async c=>{
  const {u,link,siteHost}=await webLinkSource(c)
- if(samePreviewHost(link.host,siteHost))return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
+ if(!link)return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
  const {image}=await cachedSocialPreview(c,u,link)
  if(!image)return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
  const key=new Request(new URL('/__web_link_cover_v1?url='+encodeURIComponent(image),c.req.url))

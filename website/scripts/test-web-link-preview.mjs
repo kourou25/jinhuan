@@ -77,12 +77,11 @@ app.use('*',async(c,next)=>{ c.set('user',{id:101}); await next() })
 app.route('/',socialPreview)
 const map = new Map(), scheduled = []
 globalThis.caches = {default:{match:async k=>map.get(k.url)?.clone(),put:async(k,r)=>map.set(k.url,r.clone())}}
-let eligible = true, message = link.url, post = null, circle = []
+let eligible = true, message = link.url
 const requests = []
 const env = {
-  DB:{prepare(sql){return {params:[],bind(...params){this.params=params;return this},
-    async first(){if(sql.includes('FROM chat_messages'))return eligible?{body:message}:null;if(sql.includes('FROM memes'))return post;return null},
-    async all(){return {results:circle}}
+  DB:{prepare(sql){assert.match(sql,/FROM chat_messages/);return {bind(){return this},
+    async first(){return eligible?{body:message}:null},
   }}},
   async PUBLIC_LINK_FETCH(url,signal,kind){requests.push([url,kind]);return kind==='image'?bitmap():page(metadata)},
 }
@@ -107,12 +106,14 @@ eligible=false
 assert.equal((await call(endpoint+'/cover')).status,404)
 assert.equal(requests.length,2)
 eligible=true
-message='https://own.example/m/42'
-post={title:'公开原帖',content:'这段公开。 [spoiler]不该被摘要展示[/spoiler]'}
-circle=[{id:43,gallery:null,image_key:null}]
-assert.equal((await (await call()).json()).description,'这段公开。')
-message='https://own.example/m/43'
-assert.equal((await (await call()).json()).available,false)
+message='https://own.example/m/42 https://www.own.example/img/private.png'
+assert.equal((await call()).status,400)
+assert.equal((await call(endpoint+'/cover')).status,404)
+assert.equal(requests.length,2)
+message=`${message} ${link.url} https://other.example/news`
+assert.equal((await (await call()).json()).cover,'/api/chat/messages/987654/preview/link/cover?index=0')
+assert.equal((await (await call(endpoint+'?index=1')).json()).cover,'/api/chat/messages/987654/preview/link/cover?index=1')
+assert.deepEqual(requests.at(-1),['https://other.example/news',undefined])
 console.log('Link fixtures passed: metadata, structured data, visible text, legacy encoding, bounds, redirect, media and message permission checks.')
 
 if (process.argv.includes('--live')) {

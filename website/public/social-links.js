@@ -68,12 +68,17 @@ export function webPreviewLink(input) {
   return { provider: 'web', url: url.href, host: url.hostname }
 }
 
-export function webPreviewLinks(text) {
+export const sameSiteHost = (a, b) => {
+  const normalize = (host) => host.toLowerCase().replace(/\.$/, '').replace(/^www\./, '')
+  return normalize(a) === normalize(b)
+}
+
+export function webPreviewLinks(text, siteHost = '') {
   const links = new Map()
   for (const [address] of text.matchAll(/https?:\/\/[^\s<>"'`）)\]】、，。；！？]+/g)) {
     if (socialLink(address) || bilibiliLink(address)) continue
     const link = webPreviewLink(address)
-    if (link) links.set(link.url, link)
+    if (link && !sameSiteHost(link.host, siteHost)) links.set(link.url, link)
     if (links.size === 2) break
   }
   return [...links.values()]

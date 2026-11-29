@@ -1,4 +1,4 @@
-import {bilibiliLink,bilibiliLinks,socialLinks,canSocialPost,socialCaption,webPreviewLinks} from './social-links.js?v=472f7fbf'
+import {bilibiliLink,bilibiliLinks,socialLinks,canSocialPost,socialCaption,webPreviewLinks} from './social-links.js?v=ebf3adea'
 
 function bilibiliChatCards(message, { h, api, onRemoval }, available) {
   return bilibiliLinks(message.body || '').slice(0, available).map((link, index) => {
@@ -43,7 +43,7 @@ function bilibiliChatCards(message, { h, api, onRemoval }, available) {
 function webLinkCards(message, { h, api, onRemoval, imageLink }, available) {
   const directImage = imageLink ? new URL(imageLink, location.origin) : null
   if (directImage) directImage.hash = ''
-  return webPreviewLinks(message.body || '').map((link,index)=>({link,index}))
+  return webPreviewLinks(message.body || '', location.hostname).map((link,index)=>({link,index}))
     .filter(({link})=>link.url!==directImage?.href).slice(0,available).map(({link,index})=>{
     const source=h('span',{class:'cm-link-summary-source'},link.host)
     const title=h('strong',{class:'cm-link-summary-title'},link.host)

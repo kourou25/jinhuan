@@ -1,5 +1,5 @@
 import {parse, type DefaultTreeAdapterTypes as Html} from 'parse5'
-import {webPreviewLink,type WebPreviewLink} from '../../public/social-links.js'
+import {webPreviewLink,sameSiteHost,type WebPreviewLink} from '../../public/social-links.js'
 import type {Env} from '../env'
 import type {Preview} from './social-preview'
 import {boundedBytes} from './social-x'
@@ -223,7 +223,6 @@ async function readHtml(response: Response, contentType: string, link: WebPrevie
   return size ? parseWebLinkPreview(decoded(bytes.subarray(0,size),contentType),link) : head || emptyLinkPreview(link)
 }
 
-export const samePreviewHost = (a: string, b: string) => a.toLowerCase().replace(/\.$/,'').replace(/^www\./,'') === b.toLowerCase().replace(/\.$/,'').replace(/^www\./,'')
 export async function fetchWebLinkPreview(link:WebPreviewLink, request:Env['PUBLIC_LINK_FETCH'], siteHost:string):Promise<Preview> {
   const empty = emptyLinkPreview(link)
   if (!request) return empty
@@ -232,7 +231,7 @@ export async function fetchWebLinkPreview(link:WebPreviewLink, request:Env['PUBL
   let target = link
   try {
     for (let hop=0; hop<4; hop++) {
-      if (samePreviewHost(target.host,siteHost) || seen.has(target.url)) return empty
+      if (sameSiteHost(target.host,siteHost) || seen.has(target.url)) return empty
       seen.add(target.url)
       const response = await request(target.url,signal)
       if (REDIRECTS.includes(response.status)) {
@@ -263,7 +262,7 @@ export async function fetchWebLinkCover(raw: string, request: Env['PUBLIC_LINK_F
   let target = webPreviewLink(raw)
   try {
     for (let hop = 0; target && hop < 4; hop++) {
-      if (samePreviewHost(target.host,siteHost) || seen.has(target.url)) return null
+      if (sameSiteHost(target.host,siteHost) || seen.has(target.url)) return null
       seen.add(target.url)
       const response = await request(target.url,signal,'image')
       if (REDIRECTS.includes(response.status)) {
