@@ -3,7 +3,6 @@ import { fail } from '../lib/http'
 import { isAutumnImageTag } from './autumn'
 
 type DB = Env['DB']
-export const AUTUMN_REVIEW_ROOM = '天上人间'
 export const AUTUMN_TAG_LIMIT = 12
 
 export function normalizeAutumnTag(raw: unknown) {

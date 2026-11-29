@@ -91,6 +91,7 @@ import { autumnImageTagged, buildMemorial, isAutumnImageTag } from '../services/
 import { autumn } from '../routes/autumn'
 import { chatPolls } from '../routes/chat-polls'
 import { chatRollcalls } from '../routes/chat-rollcalls'
+import { allowAutumnAsset, autumnInlineRequest, autumnMediaHeaders, autumnVisibleSql, hidesAutumnPost, privateAutumnResponse, seesAutumn, setPrivateAutumnResponse } from '../services/autumn-access'
 import { autumnTagListSql, hasAutumnParent, settleAutumnTags, validateAutumnTags } from '../services/autumn-tags'
 import { dou } from '../routes/dou'
 import { runDouAuto } from '../services/dou'
@@ -8879,7 +8880,7 @@ function b9DayStart(day){if(!/^\d{4}-\d{2}-\d{2}$/.test(day))fail(400,'日期无
 const B9_BASE="m.hidden=0 AND m.kind='image' AND (m.image_url IS NOT NULL OR m.image_key IS NOT NULL OR m.gallery IS NOT NULL) AND COALESCE(m.image_url,'') NOT LIKE '%/social-media/%' AND instr(COALESCE(m.gallery,''),'\"external_url\"')=0 AND instr(COALESCE(m.gallery,''),'\"external_video\"')=0";
 function b9Where(c){
  // 「！xx」圈内帖子不进 linux.do 小程序图廊（见 services/circle-tag.ts）
- const terms=[B9_BASE,"NOT EXISTS(SELECT 1 FROM meme_tags ct WHERE ct.meme_id=m.id AND (lower(ct.tag) LIKE '%！xx%' OR lower(ct.tag) LIKE '%!xx%'))"],args=[],q=c.req.query('q')==='hot'&&!c.req.query('sort')?'':c.req.query('q')||'',tag=c.req.query('tag')||'',type=c.req.query('type')||'all';
+ const terms=[B9_BASE,autumnVisibleSql(false),"NOT EXISTS(SELECT 1 FROM meme_tags ct WHERE ct.meme_id=m.id AND (lower(ct.tag) LIKE '%！xx%' OR lower(ct.tag) LIKE '%!xx%'))"],args=[],q=c.req.query('q')==='hot'&&!c.req.query('sort')?'':c.req.query('q')||'',tag=c.req.query('tag')||'',type=c.req.query('type')||'all';
  if(q.length>60||tag.length>30||!['all','image','gif','video'].includes(type))fail(400,'筛选条件无效');
  if(c.req.query('nsfw')!=='show'){terms.push("m.nsfw=0 AND m.spoiler=0 AND NOT EXISTS(SELECT 1 FROM meme_tags t WHERE t.meme_id=m.id AND t.tag IN ("+SENSITIVE_TAGS.map(()=>'?').join(',')+")) AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(m.gallery) THEN m.gallery ELSE '[]' END) j WHERE json_extract(j.value,'$.o')=1)");args.push(...SENSITIVE_TAGS)}
  if(q){terms.push('(m.title LIKE ? ESCAPE \'\\\' OR m.content LIKE ? ESCAPE \'\\\')');const v='%'+q.replace(/[\\%_]/g,'\\$&')+'%';args.push(v,v)}
@@ -9972,6 +9973,20 @@ app.route("/", oauth);
 app.get('/api/manor/farewell',async c=>{const u=needUser(c);c.header('cache-control','private, no-store');return c.json(await b10ManorFarewell.status(c.env.DB,u.id))});
 app.route("/",farewellRelease.mainActivation);
 app.use("*",farewellRelease.mainAccessGate);
+app.use('*', async (c, next) => {
+	let path = c.req.path;
+	try { path = decodeURIComponent(path); } catch {}
+	const post = /^\/api\/memes\/(\d+)(?:\/|$)/.exec(path);
+	const puzzle = /^\/api\/puzzles\/(\d+)(?:\/|$)/.exec(path);
+	if (post && await hidesAutumnPost(c, Number(post[1]))) return privateAutumnResponse(c.json({error:'内容不存在'},404));
+	if (puzzle) {
+		const id = await c.env.DB.prepare('SELECT meme_id FROM puzzles WHERE id=?').bind(Number(puzzle[1])).first('meme_id');
+		if (id && c.req.method !== 'DELETE' && await c.env.DB.prepare(`SELECT ${autumnImageTagged('?1')} AS yes`).bind(id).first('yes')) return privateAutumnResponse(c.json({error:'内容不存在'},404));
+		if (id && await hidesAutumnPost(c,id)) return privateAutumnResponse(c.json({error:'内容不存在'},404));
+	}
+	await next();
+	if (/^\/(?:[ms]\/|api\/(?:me(?:\/items)?$|authors$|users\/|memes(?:\/|$)|browse\/|gallery-feed(?:\/|$)|days$|series$|tags$|anchors(?:\/|$)|activity(?:\/|$)|puzzles(?:\/|$)|notifs(?:\/|$)|chat\/))/.test(path)) setPrivateAutumnResponse(c);
+});
 app.route("/", sharedRoutes);
 app.route("/", authLinuxdo);
 app.route("/", authGoogle);
@@ -10279,7 +10294,8 @@ app.get("/api/me", async (c) => {
 			unlocks: unlocks?.results.map((x) => x.item) ?? [],
 			official_titles: officialTitles,
 			linuxdo_username: linuxdo?.username ?? null,
-			miss_gifts: (await c.env.DB.prepare("SELECT COUNT(*) n FROM autumn_gifts WHERE recipient_id=? AND seen_at IS NULL AND hidden=0").bind(u.id).first())?.n ?? 0
+			autumn_access: await seesAutumn(c),
+			miss_gifts: !await seesAutumn(c) ? 0 : (await c.env.DB.prepare("SELECT COUNT(*) n FROM autumn_gifts WHERE recipient_id=? AND seen_at IS NULL AND hidden=0").bind(u.id).first())?.n ?? 0
 		},
 		emojis: EMOJIS.map(([key, label]) => ({
 			key,
@@ -10432,18 +10448,19 @@ app.get("/api/authors", async (c) => {
       COALESCE(u.avatar,old.avatar) AS avatar, COUNT(*) AS posts
     FROM ${galleryCoreFrom(c)} LEFT JOIN users u ON u.id=m.author_id
       LEFT JOIN users old ON u.id IS NULL AND old.username=m.author_name COLLATE NOCASE
-    WHERE m.hidden=0 AND m.author_name IS NOT NULL AND COALESCE(u.kind,old.kind,'user')='user' ${NSFW_WHERE[mode] ? "AND " + NSFW_WHERE[mode] : ""}
+    WHERE m.hidden=0 AND ${autumnVisibleSql(await seesAutumn(c))} AND m.author_name IS NOT NULL AND COALESCE(u.kind,old.kind,'user')='user' ${NSFW_WHERE[mode] ? "AND " + NSFW_WHERE[mode] : ""}
       AND (?='' OR COALESCE(u.username,old.username,m.author_name) LIKE ? ESCAPE '\\'
         OR COALESCE(u.nick,old.nick,u.name,old.name,'') LIKE ? ESCAPE '\\')
     GROUP BY COALESCE(u.username,old.username,m.author_name) COLLATE NOCASE ORDER BY posts DESC,1 COLLATE NOCASE LIMIT 50
   `).bind(q, like, like).all();
 	return c.json({ authors: results });
 });
-var MEME_COLS = `m.*, ${autumnTagListSql('m.autumn_tag_ids')} AS autumn_tags, u.avatar AS author_avatar, u.deco AS author_deco, COALESCE(u.nick,u.name) AS author_nick, u.fancy AS author_fancy, u.trust_level AS author_tl, u.is_admin AS author_admin, (SELECT z.id FROM puzzles z WHERE z.meme_id = m.id) AS puzzle_id`;
+var MEME_COLS = `m.*, ${autumnImageTagged('m.id')} AS autumn_restricted, ${autumnTagListSql('m.autumn_tag_ids')} AS autumn_tags, u.avatar AS author_avatar, u.deco AS author_deco, COALESCE(u.nick,u.name) AS author_nick, u.fancy AS author_fancy, u.trust_level AS author_tl, u.is_admin AS author_admin, (SELECT z.id FROM puzzles z WHERE z.meme_id = m.id) AS puzzle_id`;
 var MEME_FROM = `memes m LEFT JOIN users u ON u.id = m.author_id`;
 var galleryOf = (m) => {
 	if (m.gallery) try {
-		return JSON.parse(m.gallery);
+		const gallery = JSON.parse(m.gallery);
+		if (Array.isArray(gallery)) return gallery;
 	} catch {}
 	if (!m.image_key && !m.image_url) return [];
 	return [{
@@ -10457,18 +10474,29 @@ var snippet = (s, n = 140) => {
 	const t = s.replace(/\[details(?:="[^"]*")?\][\s\S]*?\[\/details\]/g, " ").replace(/\[spoiler\][\s\S]*?\[\/spoiler\]/g, "▇▇").replace(/\r/g, "").replace(/\n{2,}/g, "\n").trim();
 	return t.length > n ? t.slice(0, n) + "…" : t;
 };
-var card = (m) => {
+const autumnMediaUrl = (m, value, slot, field) => !value || !m.autumn_restricted ? value
+	: /^(?:\/img\/|\/api\/memes\/\d+\/social-media\/)/.test(value) && !value.includes('..') ? value
+	: `/api/memes/${m.id}/autumn-media/${slot}/${field}`;
+function visibleGallery(m) {
 	const images = galleryOf(m);
+	if (!m.autumn_restricted) return images;
+	return images.flatMap(({ u, t, v, w, h, k }, i) => k === 'f' || !u ? [] : [{
+		u: autumnMediaUrl(m,u,i,'u'), t: autumnMediaUrl(m,t,i,'t'), v: autumnMediaUrl(m,v,i,'v'), w, h, k, view_only: true
+	}]);
+}
+var card = (m) => {
+	const images = visibleGallery(m);
 	const kind = m.kind === "text" ? "text" : "image";
-	const text = snippet(socialPostContent(m.content, m.source_url), kind === "text" ? 420 : 140);
+	const text = snippet(socialPostContent(m.content, m.autumn_restricted ? null : m.source_url), kind === "text" ? 420 : 140);
 	return {
 		id: m.id,
 		kind,
 		title: m.title,
 		text,
 		text_cut: text.endsWith("…") || /\[(details|spoiler)/.test(m.content ?? ""),
-		image: imageOf(m),
-		thumb: m.thumb_url ?? imageOf(m),
+		image: autumnMediaUrl(m,imageOf(m),'cover','u'),
+		thumb: autumnMediaUrl(m,m.thumb_url ?? imageOf(m),'cover','t'),
+		autumn_view_only: !!m.autumn_restricted,
 		width: m.width,
 		height: m.height,
 		spoiler: !!m.spoiler,
@@ -10476,7 +10504,7 @@ var card = (m) => {
 		images,
 		image_count: images.length,
 		series: m.series,
-		source_url: m.source_url,
+		source_url: m.autumn_restricted ? null : m.source_url,
 		ld_likes: m.ld_likes,
 		like_count: m.like_count,
 		reaction_count: m.reaction_count,
@@ -10492,7 +10520,7 @@ var card = (m) => {
 			trust_level: m.author_tl,
 			is_admin: m.author_admin
 		}),
-		has_puzzle: !!m.puzzle_id,
+		has_puzzle: !m.autumn_restricted && !!m.puzzle_id,
 		featured: Number(m.featured_at) > 0 ? Number(m.featured_at) : 0,
 		featured_note: Number(m.featured_at) > 0 ? m.featured_note || null : null
 	};
@@ -10587,15 +10615,15 @@ var listOrder = {
 	old: "m.created_at ASC, m.id ASC",
 	new: "m.created_at DESC, m.id DESC"
 };
-var GUEST_GALLERY_SQL = "m.id IN (SELECT id FROM memes WHERE hidden = 0 ORDER BY created_at DESC, id DESC LIMIT 52)";
+var GUEST_GALLERY_SQL = `m.id IN (SELECT recent.id FROM memes recent WHERE recent.hidden = 0 AND ${autumnVisibleSql(false,'recent.id')} ORDER BY recent.created_at DESC, recent.id DESC LIMIT 52)`;
 var guestGalleryWhere = (c) => c.get("user") ? "" : ` AND ${GUEST_GALLERY_SQL}`;
-var galleryCoreFrom = (c) => c.get("user") ? "memes m" : "(SELECT id FROM memes WHERE hidden = 0 ORDER BY created_at DESC, id DESC LIMIT 52) recent CROSS JOIN memes m ON m.id = recent.id";
+var galleryCoreFrom = (c) => c.get("user") ? "memes m" : `(SELECT id FROM memes x WHERE hidden = 0 AND ${autumnVisibleSql(false,'x.id')} ORDER BY created_at DESC, id DESC LIMIT 52) recent CROSS JOIN memes m ON m.id = recent.id`;
 var galleryFrom = (c) => c.get("user") ? MEME_FROM : `${galleryCoreFrom(c)} LEFT JOIN users u ON u.id = m.author_id`;
 var memeId = (c) => intIn(c.req.param("id"), 0, Number.MAX_SAFE_INTEGER, 0);
 async function listFilter(c) {
 	const u = c.get("user");
 	const { q = "", tag = "", author = "", puzzle = "", series = "", unseen = "", text = "", featured = "" } = c.req.query();
-	const where = ["m.hidden = 0"];
+	const where = ["m.hidden = 0", autumnVisibleSql(await seesAutumn(c))];
 	const args = [];
 	if (q.trim()) {
 		const like = `%${q.trim().replace(/[\\%_]/g, (s) => "\\" + s)}%`;
@@ -10666,12 +10694,16 @@ async function cached(c, key, make) {
 	await c.env.DB.prepare("INSERT OR REPLACE INTO stats_cache (key, body, at) VALUES (?, ?, ?)").bind(key, JSON.stringify(val), now()).run();
 	return val;
 }
-var dayStats = (c, mode) => cached(c, "days:" + (c.get("user") ? "" : "guest:") + mode, async () => {
+var dayStats = async (c, mode) => {
+	const allowed = await seesAutumn(c);
+	const query = async () => {
 	const w = NSFW_WHERE[mode] ? " AND " + NSFW_WHERE[mode] : "";
 	return (await c.env.DB.prepare(`SELECT ${DAY_SQL} AS day, COUNT(*) AS n, MAX(m.created_at) AS latest_at, m.author_name AS latest_by, m.id AS latest_id, (m.source_url IS NOT NULL) AS latest_src, m.title AS latest_title,
        substr(m.content, 1, 120) AS latest_content
-     FROM ${galleryCoreFrom(c)} WHERE m.hidden = 0${w} GROUP BY day ORDER BY day DESC`).all()).results;
-});
+     FROM ${galleryCoreFrom(c)} WHERE m.hidden = 0 AND ${autumnVisibleSql(allowed)}${w} GROUP BY day ORDER BY day DESC`).all()).results;
+	};
+	return allowed ? cached(c, "autumn:days:" + mode, query) : query();
+};
 async function seenByDay(c, uid, mode) {
 	const count = mode === "hide" ? "n_safe" : mode === "only" ? "n - n_safe" : "n";
 	const { results } = await c.env.DB.prepare(`SELECT day, ${count} AS n FROM view_days WHERE user_id=? AND n>0`).bind(uid).all();
@@ -10690,7 +10722,7 @@ var browseMemes = async (c) => {
 	let offset = c.req.query("offset") != null ? intIn(c.req.query("offset"), 0, 1e6, 0) : (page - 1) * limit;
 	const focus = intIn(c.req.query("focus"), 0, Number.MAX_SAFE_INTEGER, 0);
 	if (focus && sort !== "hot") {
-		const f = await c.env.DB.prepare("SELECT created_at, id FROM memes WHERE id = ?").bind(focus).first();
+		const f = await c.env.DB.prepare(`SELECT created_at, id FROM memes m WHERE id = ? AND ${autumnVisibleSql(await seesAutumn(c))}`).bind(focus).first();
 		const before = sort === "old" ? "(m.created_at < ?1 OR (m.created_at = ?1 AND m.id < ?2))" : "(m.created_at > ?1 OR (m.created_at = ?1 AND m.id > ?2))";
 		if (f && plain && !unseen && !isDay(day)) {
 			const fd = dayOfTs(f.created_at);
@@ -10803,21 +10835,23 @@ app.on(["GET", "POST"], ["/api/days", "/api/browse/days"], async (c) => {
 var STRIP_HIDE = /^(第.{1,4}期|梗图合集|摸.{1,2}时刻)$/u;
 app.get("/api/tags", async (c) => {
 	const mode = nsfwMode(c);
-	const tags = await cached(c, "tags:" + (c.get("user") ? "" : "guest:") + mode, async () => (await c.env.DB.prepare(`SELECT t.tag, COUNT(*) AS n FROM ${galleryCoreFrom(c)} JOIN meme_tags t ON t.meme_id = m.id
-     WHERE m.hidden = 0 ${NSFW_WHERE[mode] ? "AND " + NSFW_WHERE[mode] : ""}
-     GROUP BY t.tag ORDER BY n DESC LIMIT 60`).all()).results);
+	const allowed = await seesAutumn(c);
+	const query = async () => (await c.env.DB.prepare(`SELECT t.tag, COUNT(*) AS n FROM ${galleryCoreFrom(c)} JOIN meme_tags t ON t.meme_id = m.id
+     WHERE m.hidden = 0 AND ${autumnVisibleSql(allowed)} ${NSFW_WHERE[mode] ? "AND " + NSFW_WHERE[mode] : ""}
+     GROUP BY t.tag ORDER BY n DESC LIMIT 60`).all()).results;
+	const tags = allowed ? await cached(c, "autumn:tags:" + mode, query) : await query();
 	return c.json({ tags: tags.filter((t) => !STRIP_HIDE.test(t.tag)).slice(0, 24) });
 });
 app.on(["GET", "POST"], ["/api/series", "/api/browse/series"], async (c) => {
 	needUser(c);
 	const f = await listFilter(c);
-	return c.json({ series: f.plain && !f.unseen ? await cached(c, "series:" + f.mode, () => seriesList(c, f)) : await seriesList(c, f) });
+	return c.json({ series: await seriesList(c, f) });
 });
 async function seriesList(c, f) {
 	const filter = f.where.join(" AND ");
 	const [groups, covers] = await Promise.all([c.env.DB.prepare(`SELECT series AS name, COUNT(*) AS n, MIN(created_at) AS first_at, MAX(created_at) AS last_at,
          SUM(ld_likes + like_count) AS likes
-       FROM memes m WHERE series IS NOT NULL AND ${filter} GROUP BY series ORDER BY last_at DESC`).bind(...f.args).all(), c.env.DB.prepare(`SELECT series, thumb_url, image_url, image_key, nsfw, title, ${autumnImageTagged('cover.id')} AS autumn_mask FROM (
+       FROM memes m WHERE series IS NOT NULL AND ${filter} GROUP BY series ORDER BY last_at DESC`).bind(...f.args).all(), c.env.DB.prepare(`SELECT id, series, thumb_url, image_url, image_key, nsfw, title, ${autumnImageTagged('cover.id')} AS autumn_mask FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY series ORDER BY nsfw ASC, ld_likes + like_count DESC, id) AS rk
          FROM memes m WHERE series IS NOT NULL AND ${filter})
        AS cover WHERE rk <= 4`).bind(...f.args).all()]);
@@ -10827,7 +10861,7 @@ async function seriesList(c, f) {
 			...g,
 			desc: cv.map((r) => (r.title ?? "").trim()).filter(Boolean).slice(0, 3).join(" / ").slice(0, 60),
 			covers: cv.map((r) => ({
-				src: r.thumb_url ?? imageOf(r),
+				src: autumnMediaUrl({...r, autumn_restricted:r.autumn_mask},r.thumb_url ?? imageOf(r),'cover','t'),
 				spoiler: !!r.nsfw,
 				autumn_mask: !!r.autumn_mask
 			}))
@@ -10845,16 +10879,32 @@ app.get("/api/memes/:id", async (c) => {
 	]);
 	return c.json({ meme: {
 		...item,
-		content: socialPostContent(m.content, m.source_url),
-		images: galleryOf(m),
+		content: socialPostContent(m.content, m.autumn_restricted ? null : m.source_url),
 		tags: tags.results.map((t) => t.tag),
 		ai_off: !!m.ai_off,
 		can_manage: canManage(u, m.author_id),
-		puzzle: pz ? await puzzleView(c, pz) : null
+		puzzle: pz && !m.autumn_restricted ? await puzzleView(c, pz) : null
 	} });
+});
+app.get('/api/memes/:id/autumn-media/:slot/:field', async (c) => {
+	const m=await loadMeme(c,memeId(c));
+	if (!m.autumn_restricted || !autumnInlineRequest(c)) return c.notFound();
+	const slot=c.req.param('slot'), field=c.req.param('field');
+	if (!['u','t','v'].includes(field)) return c.notFound();
+	const g = slot==='cover' ? {u:imageOf(m),t:m.thumb_url??imageOf(m)} : /^\d{1,3}$/.test(slot) ? galleryOf(m)[Number(slot)] : null;
+	if (!g?.[field] || g.k==='f' || field==='v') return c.notFound();
+	let url = g[field];
+	if (url.startsWith('/ext?')) url = new URL(url, c.req.url).searchParams.get('u');
+	if (!url || !/^https?:\/\//i.test(url)) return c.notFound();
+	return handleExt(c, fetch, {url, privateView:true});
 });
 app.get("/api/memes/:id/social-media/:media", async (c) => {
 	const m = await loadMeme(c, memeId(c)), idx = Number(c.req.param("media"));
+	if (m.autumn_restricted && !autumnInlineRequest(c)) return c.notFound();
+	const respond = async (...args) => {
+		const res = await socialMediaResponse(c, ...args);
+		return m.autumn_restricted ? new Response(res.body,{status:res.status,headers:autumnMediaHeaders(new Headers(res.headers))}) : res;
+	};
 	const link = socialLinks(m.source_url || "").find((x) => [
 		"x",
 		"douyin",
@@ -10870,15 +10920,15 @@ app.get("/api/memes/:id/social-media/:media", async (c) => {
 		const url = (video ? media?.url : media?.poster || media?.url) || safeBackup;
 		if (!url) fail(404, "媒体暂不可用，请稍后重试");
 		const alternates = [...(video ? media?.alternates : media?.posterAlternates || media?.alternates) || [], ...safeBackup ? [safeBackup] : []];
-		return socialMediaResponse(c, url, video ? "video" : "image", link.provider, alternates);
+		return respond(url, video ? "video" : "image", link.provider, alternates);
 	}
 	const item = (m.gallery ? JSON.parse(m.gallery) : [])[idx];
 	const video = c.req.query("video") === "1", url = video ? item?.external_video : item?.external_url;
 	if (!url || !(link.provider === "weibo" ? weiboMediaUrl : xMediaUrl)(url, video)) fail(404, "媒体不存在");
-	return socialMediaResponse(c, url, video ? "video" : "image", link.provider);
+	return respond(url, video ? "video" : "image", link.provider);
 });
 async function loadMeme(c, id) {
-	return await c.env.DB.prepare(`SELECT ${MEME_COLS} FROM ${MEME_FROM} WHERE m.id = ? AND m.hidden = 0${guestGalleryWhere(c)}`).bind(id).first() ?? fail(404, "这张梗图不存在或已被隐藏");
+	return await c.env.DB.prepare(`SELECT ${MEME_COLS} FROM ${MEME_FROM} WHERE m.id = ? AND m.hidden = 0 AND ${autumnVisibleSql(await seesAutumn(c))}${guestGalleryWhere(c)}`).bind(id).first() ?? fail(404, "这张梗图不存在或已被隐藏");
 }
 var itemJson = async (c, id) => c.json({ item: (await decorate(c, [await loadMeme(c, id)], true))[0] });
 var RECOUNT = {
@@ -11028,7 +11078,8 @@ app.post("/api/memes", async (c) => {
 	if ((c.req.header("content-type") ?? "").includes("application/json")) {
 		f = await jsonBody(c);
 		if (f.share_url !== void 0) {
-			const tags = parseTags(f.tags), autumnTagIds = await validateAutumnTags(c.env.DB, f.autumn_tag_ids, hasAutumnParent(tags));
+			const tags = parseTags(f.tags);
+			const autumnTagIds = await validateAutumnTags(c.env.DB, f.autumn_tag_ids, hasAutumnParent(tags));
 			const link = postShareLink(f.share_url);
 			if (Array.isArray(f.items) && f.items.length) fail(400, "分享链接与上传文件请分别发布");
 			const data = await cachedSocialPreview(c, u, link);
@@ -11039,13 +11090,11 @@ app.post("/api/memes", async (c) => {
 				c.env.DB.prepare(`INSERT INTO memes(title,content,image_url,width,height,gallery,source_url,author_id,author_name,kind,spoiler,created_at,ai_off,autumn_tag_ids)
           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,1,? WHERE NOT EXISTS(SELECT 1 FROM memes WHERE author_id=? AND source_url=? AND created_at>? AND hidden=0)`).bind(title, content, gallery[0]?.u || null, gallery[0]?.w || null, gallery[0]?.h || null, gallery.length ? JSON.stringify(gallery) : null, link.url, u.id, u.username, gallery.length ? "image" : "text", data.sensitive || f.spoiler === true ? 1 : 0, at, autumnTagIds, u.id, link.url, at - 600),
 				c.env.DB.prepare("UPDATE memes SET image_url=replace(image_url,'__MEME_ID__',id),gallery=replace(gallery,'__MEME_ID__',id) WHERE id=last_insert_rowid() AND changes()=1"),
+				c.env.DB.prepare("INSERT OR IGNORE INTO meme_tags SELECT last_insert_rowid(),value FROM json_each(?) WHERE changes()=1").bind(JSON.stringify(tags)),
 				c.env.DB.prepare("SELECT id FROM memes WHERE author_id=? AND source_url=? AND created_at>? AND hidden=0 ORDER BY id DESC LIMIT 1").bind(u.id, link.url, at - 600)
 			]);
-			const id = Number(out[2].results[0]?.id);
+			const id = Number(out[3].results[0]?.id);
 			if (!id) fail(409, "发布状态已变化，请重试");
-			if (out[0].meta.changes) {
-				if (tags.length) await c.env.DB.batch(tags.map((tag) => c.env.DB.prepare("INSERT OR IGNORE INTO meme_tags VALUES (?,?)").bind(id, tag)));
-			}
 			c.executionCtx.waitUntil(settleContentRewards(c.env.DB, now(), {
 				source: "post",
 				id
@@ -11144,7 +11193,7 @@ app.patch("/api/memes/:id", async (c) => {
 		let k = 0;
 		const list = [];
 		for (const r of raw) if (r?.keep) {
-			const g = old.find((x) => x.u === String(r.keep));
+			const g = old.find((x,i) => autumnMediaUrl(m,x.u,i,'u') === String(r.keep));
 			if (g && !list.includes(g)) list.push(g);
 		} else if (r?.key && fresh[k]) list.push(toGallery(fresh[k++]));
 		if (!list.length && m.kind !== "text") fail(400, "至少留一张图");
@@ -11360,7 +11409,7 @@ var FEED_NO_CIRCLE = "NOT EXISTS (SELECT 1 FROM meme_tags ct WHERE ct.meme_id = 
 // 「不喜欢」的帖子：除了「我不喜欢的」视图，侧边栏一律不再出现
 var FEED_NOT_HIDDEN = "NOT EXISTS (SELECT 1 FROM meme_feed_hides x WHERE x.user_id = ? AND x.meme_id = m.id)";
 async function feedBase(c, u, { hiddenView = false } = {}) {
-	const where = ["m.hidden = 0"], args = [];
+	const where = ["m.hidden = 0", autumnVisibleSql(await seesAutumn(c))], args = [];
 	// NSFW 默认不进侧边栏，nsfw=1 才显示；「我不喜欢的」列出全部（图照样按设置模糊）
 	if (!hiddenView && c.req.query("nsfw") !== "1") where.push("m.nsfw = 0");
 	if (!await seesCircle(c.env, u)) where.push(FEED_NO_CIRCLE);
@@ -11528,14 +11577,11 @@ var anchorList = async (c, uid) => {
        ${autumnImageTagged('m.id')} AS autumn_mask,
        m.created_at AS meme_at, ${DAY_SQL} AS day
      FROM anchors a JOIN memes m ON m.id = a.meme_id AND m.hidden = 0
-     WHERE a.user_id = ? ORDER BY a.created_at DESC`).bind(uid).all();
+     WHERE a.user_id = ? AND ${autumnVisibleSql(await seesAutumn(c))} ORDER BY a.created_at DESC`).bind(uid).all();
 	return results.map(({ thumb_url, image_url, image_key, ...a }) => ({
 		...a,
 		spoiler: !!a.spoiler,
-		thumb: thumb_url ?? imageOf({
-			image_url,
-			image_key
-		})
+		thumb: autumnMediaUrl({...a, autumn_restricted:a.autumn_mask},thumb_url ?? imageOf({image_url,image_key}),'cover','t')
 	}));
 };
 app.get("/api/anchors", async (c) => {
@@ -11574,7 +11620,7 @@ app.get("/api/me/items", async (c) => {
 	const actArgs = [u.id, ...extra.map((v) => v === "@uid" ? u.id : v)];
 	const page = intIn(c.req.query("page"), 1, 1e3, 1);
 	const size = 20;
-	const where = ["m.hidden = 0"];
+	const where = ["m.hidden = 0", autumnVisibleSql(await seesAutumn(c))];
 	const args = [];
 	const q = (c.req.query("q") ?? "").trim();
 	if (q) {
@@ -11863,6 +11909,8 @@ app.use("/api/notifs/*", async (c, next) => {
 });
 app.get("/api/notifs", async (c) => {
 	const u = needUser(c);
+	// Do not reuse a member response after leaving, or stale public results after tagging.
+	if (!await seesAutumn(c)) return notifsList(c,u);
 	const cacheKey = c.req.url, hit = notifCache.get(u.id);
 	if (hit && hit.key === cacheKey && hit.notifRead === (u.notif_read ?? 0) && Date.now() - hit.at < NOTIF_CACHE_MS) return c.json(hit.body);
 	const res = await notifsList(c, u);
@@ -11878,15 +11926,16 @@ async function notifsList(c, u) {
 	prefs.release = prefs.release && c.req.query("system") === "1";
 	const db = c.env.DB;
 	const sql = notifSql(prefs, await notifRecentPlan(db, u.id));
-	const list = await db.prepare(`SELECT n.*, u.username, COALESCE(u.name, bm.name, bm.username) AS name, COALESCE(u.avatar, bm.avatar) AS avatar, m.title, m.thumb_url, m.image_url, m.image_key, g.name AS group_name,
+	const visible = `(n.gid!=0 OR ${autumnVisibleSql(await seesAutumn(c),'n.meme_id')})`;
+	const list = await db.prepare(`SELECT n.*, u.username, COALESCE(u.name, bm.name, bm.username) AS name, COALESCE(u.avatar, bm.avatar) AS avatar, m.title, m.thumb_url, m.image_url, m.image_key, ${autumnImageTagged('m.id')} AS autumn_restricted, g.name AS group_name,
        CASE WHEN n.kind='badge' THEN COALESCE((SELECT n FROM user_badges WHERE user_id=n.user_id AND badge=n.val),0) END AS badge_n,
        (m.id IS NOT NULL OR g.id IS NOT NULL OR n.kind IN ('badge','farm_conflict','release','bottle_like','bottle_reply','bottle_re')) AS displayable
-       FROM (SELECT n.*, n.at > ?3 AND ${NOT_READ} AS unread FROM (${sql}) n ORDER BY unread DESC, at DESC LIMIT 60) n
+       FROM (SELECT n.*, n.at > ?3 AND ${NOT_READ} AS unread FROM (${sql}) n WHERE ${visible} ORDER BY unread DESC, at DESC LIMIT 60) n
        LEFT JOIN users u ON u.id = n.user_id LEFT JOIN bottle_mini_users bm ON bm.id = n.user_id AND n.gid = -4 LEFT JOIN memes m ON m.id = n.meme_id AND n.gid = 0
        LEFT JOIN chat_groups g ON g.id = n.gid AND n.gid > 0
        ORDER BY n.unread DESC, n.at DESC`).bind(u.id, since, read).all();
 	let unread = list.results.filter((r) => r.unread).length;
-	if (unread === 60) unread = (await db.prepare(`SELECT COUNT(*) AS n FROM (SELECT * FROM (${sql}) n WHERE ${NOT_READ} LIMIT 100)`).bind(u.id, Math.max(read, since)).first())?.n ?? 0;
+	if (unread === 60) unread = (await db.prepare(`SELECT COUNT(*) AS n FROM (SELECT * FROM (${sql}) n WHERE ${NOT_READ} AND ${visible} LIMIT 100)`).bind(u.id, Math.max(read, since)).first())?.n ?? 0;
 	const alerts = isOwner(c, u) ? await aiAlerts(db, u.id, since, read, now()) : [];
 	return c.json({
 		unread: Math.min(100, unread + alerts.filter((n) => n.unread).length),
@@ -11902,7 +11951,7 @@ async function notifsList(c, u) {
 				"bottle_reply",
 				"bottle_re"
 			].includes(r.kind) ? snippet(r.val ?? "", 60) : r.val,
-			thumb: thumb_url ?? (image_key ? `/img/${image_key}` : image_url),
+			thumb: autumnMediaUrl({id:r.meme_id,autumn_restricted:r.autumn_restricted},thumb_url ?? (image_key ? `/img/${image_key}` : image_url),'cover','t'),
 			unread: !!r.unread
 		})), ...alerts].sort((a, b) => Number(b.unread) - Number(a.unread) || b.at - a.at).slice(0, 60)
 	});
@@ -12104,7 +12153,7 @@ app.delete("/api/admin/notices/:id", async (c) => {
 app.get("/api/memes/:id/comments", async (c) => {
 	const id = intIn(c.req.param("id"), 0, Number.MAX_SAFE_INTEGER, 0);
 	const u = c.get("user");
-	if (!u) await loadMeme(c, id);
+	await loadMeme(c, id);
 	const { results } = await c.env.DB.prepare(`SELECT c.id, c.body, c.created_at, c.user_id, u.username, u.name, u.avatar, u.trust_level, u.deco, u.kind, m.author_id,
        c.reply_to, p.deleted AS r_deleted, p.body AS r_body, pu.username AS r_username, pu.name AS r_name
      FROM comments c JOIN users u ON u.id = c.user_id JOIN memes m ON m.id=c.meme_id
@@ -12259,6 +12308,8 @@ async function decorateMsgs(c, rows) {
 async function decorateMsgsRaw(c, rows) {
 	if (!rows.length) return [];
 	const u = c.get("user");
+	const postIds = [...new Set(rows.map(r=>r.meme_id).filter(Boolean))];
+	const hiddenPosts = new Set(postIds.length && !await seesAutumn(c) ? (await c.env.DB.prepare(`SELECT j.value AS id FROM json_each(?) j WHERE ${autumnImageTagged('j.value')}`).bind(JSON.stringify(postIds)).all()).results.map(r=>r.id) : []);
 	const ids = JSON.stringify(rows.map((r) => r.id));
 	const refs = JSON.stringify([...new Set(rows.map((r) => r.reply_to).filter(Boolean))]);
 	const [reacts, quoted, boosts, reads, replied, road, packets] = await Promise.all([
@@ -12384,7 +12435,7 @@ async function decorateMsgsRaw(c, rows) {
 				shared: !m.redpack_id,
 				cover: !expired && m.redpack_id && m.image_key ? `/img/${m.image_key}` : null
 			},
-			meme_id: m.meme_id ?? null,
+			meme_id: hiddenPosts.has(m.meme_id) ? null : m.meme_id ?? null,
 			road_id: m.deleted ? null : roadIds.get(m.id) ?? null
 		};
 	});
@@ -13122,7 +13173,7 @@ function packetSnapshotView(raw) {
 }
 async function packetImage(c, p) {
 	if (!p.post_id) return null;
-	const m = await c.env.DB.prepare("SELECT * FROM memes WHERE id=? AND hidden=0").bind(p.post_id).first();
+	const m = await c.env.DB.prepare(`SELECT * FROM memes m WHERE id=? AND hidden=0 AND ${autumnVisibleSql(false)}`).bind(p.post_id).first();
 	if (!m) return null;
 	const im = galleryOf(m)[p.image_index];
 	if (!im?.u || im.k === "v" || im.k === "f") return null;
@@ -13611,6 +13662,7 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
 	if (m.deleted) fail(400, "消息已撤回");
 	await needNotLimited(c, me, "post");
 	if (m.meme_id) {
+		if (await hidesAutumnPost(c,m.meme_id)) fail(404,"内容不存在");
 		if (await c.env.DB.prepare("SELECT 1 FROM memes WHERE id = ? AND hidden = 0").bind(m.meme_id).first()) return c.json({
 			id: m.meme_id,
 			existed: true
@@ -13624,7 +13676,8 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
 	if(chatMediaExpired(m.created_at,src.length>0))fail(404,"群聊附件已超过七天，无法转成帖子");
 	const me2 = await postGate(c);
 	const f = await jsonBody(c);
-	const tags = parseTags(f.tags), autumnTagIds = await validateAutumnTags(c.env.DB, f.autumn_tag_ids, hasAutumnParent(tags));
+	const tags = parseTags(f.tags);
+	const autumnTagIds = await validateAutumnTags(c.env.DB, f.autumn_tag_ids, hasAutumnParent(tags));
 	// 匿名发的消息只能记在转发人名下，否则帖子作者会暴露发言者
 	const anonMsg = isAnonGroup(m.group_id) && (await c.env.DB.prepare("SELECT anon FROM anon_messages WHERE message_id=?").bind(m.id).first())?.anon !== 0;
 	const u = (f.as === "me" || anonMsg || m.user_id === me2.id ? null : await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(m.user_id).first()) ?? me2;
@@ -13642,13 +13695,11 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
         SELECT '',?,?,?,?,?,?,?,?,?,?,?,1,? WHERE EXISTS(SELECT 1 FROM chat_messages WHERE id=? AND deleted=0 AND meme_id IS ?)`).bind(content, gallery[0]?.u || null, gallery[0]?.w || null, gallery[0]?.h || null, gallery.length ? JSON.stringify(gallery) : null, link.url, u.id, u.username, gallery.length ? "image" : "text", data.sensitive ? 1 : 0, now(), autumnTagIds, m.id, m.meme_id ?? null),
 			c.env.DB.prepare("UPDATE chat_messages SET meme_id=last_insert_rowid(),updated_at=? WHERE id=? AND changes()=1").bind(now(), m.id),
 			c.env.DB.prepare("UPDATE memes SET image_url=replace(image_url,'__MEME_ID__',id),gallery=replace(gallery,'__MEME_ID__',id) WHERE id=last_insert_rowid() AND changes()=1"),
+			c.env.DB.prepare("INSERT OR IGNORE INTO meme_tags SELECT last_insert_rowid(),value FROM json_each(?) WHERE changes()=1").bind(JSON.stringify(tags)),
 			c.env.DB.prepare("SELECT meme_id FROM chat_messages WHERE id=?").bind(m.id)
 		]);
-		const id = Number(out[3].results[0]?.meme_id);
+		const id = Number(out[4].results[0]?.meme_id);
 		if (!id) fail(409, "消息状态已变化，请刷新后重试");
-		if (out[0].meta.changes) {
-			if (tags.length) await c.env.DB.batch(tags.map((tag) => c.env.DB.prepare("INSERT OR IGNORE INTO meme_tags VALUES (?,?)").bind(id, tag)));
-		}
 		return c.json({
 			id,
 			existed: !out[0].meta.changes,
@@ -13945,7 +13996,8 @@ app.post("/api/memes/:id/puzzle", async (c) => {
 	if (c.req.method === "POST") return c.json({ error: "解密功能已下线" }, 410);
 	const u = needUser(c);
 	const memeId = intIn(c.req.param("id"), 0, Number.MAX_SAFE_INTEGER, 0);
-	const m = await c.env.DB.prepare("SELECT author_id FROM memes WHERE id = ? AND hidden = 0").bind(memeId).first();
+	const m = await c.env.DB.prepare(`SELECT author_id, ${autumnImageTagged('memes.id')} AS autumn_restricted FROM memes WHERE id = ? AND hidden = 0`).bind(memeId).first();
+	if (m?.autumn_restricted) fail(400, "仅供浏览的帖子暂不支持设谜");
 	if (!m) fail(404, "梗图不存在");
 	if (!canManage(u, m.author_id)) fail(403, "只有发图者可以出题");
 	const b = await c.req.json();
@@ -14084,7 +14136,7 @@ app.get("/api/puzzles", async (c) => {
 	const { results } = await c.env.DB.prepare(`SELECT z.id AS pid, z.hint, z.reward_kind, z.min_trust_level, z.max_winners, z.winners_count, z.ends_at,
        (SELECT COUNT(*) FROM puzzle_layers l WHERE l.puzzle_id = z.id) AS layers, m.*, 1 AS puzzle_id
      FROM ${c.get("user") ? "puzzles z JOIN memes m ON m.id = z.meme_id" : `${galleryCoreFrom(c)} JOIN puzzles z ON z.meme_id = m.id`}
-     WHERE m.hidden = 0
+     WHERE m.hidden = 0 AND ${autumnVisibleSql(false)}
      ORDER BY (z.ends_at IS NOT NULL AND z.ends_at < unixepoch()) ASC,
        (z.max_winners > 0 AND z.winners_count >= z.max_winners) ASC, z.id DESC
      LIMIT 100`).all();
@@ -14109,21 +14161,29 @@ app.get("/img/*", async (c) => {
 	const key = decodeURIComponent(c.req.path.slice(5));
 	// 私有前缀（d 私信、q 跃进、x XP）只能走各自带权限的接口
 	if (/^[dqx]\//.test(key)) return c.notFound();
+	const access = await allowAutumnAsset(c, `/img/${key}`);
+	if (access === "deny") return privateAutumnResponse(c.notFound());
 	const range = c.req.header("range");
 	const obj = await c.env.BUCKET.get(key, range ? { range: c.req.raw.headers } : void 0);
 	if (!obj) return c.notFound();
 	const headers = new Headers();
 	obj.writeHttpMetadata(headers);
 	headers.set("etag", obj.httpEtag);
-	headers.set("cache-control", "public, max-age=31536000, immutable");
+	headers.set("cache-control", "public, no-cache");
 	headers.set("accept-ranges", "bytes");
 	headers.set("x-content-type-options", "nosniff");
 	const ct = obj.httpMetadata?.contentType ?? "";
-	if (!/^(image\/(png|jpeg|gif|webp)|video\/)/.test(ct)) {
+	if (access === "private") autumnMediaHeaders(headers);
+	if (!/^(image\/(png|jpeg|gif|webp)(?:;|$)|video\/)/.test(ct) && !(access === "private" && ct.startsWith("audio/"))) {
+		if (access === "private") return privateAutumnResponse(c.notFound());
 		const n = fileName(c.req.query("n") || key.split("/").pop());
 		headers.set("content-type", "application/octet-stream");
 		headers.set("content-disposition", `attachment; filename="${n.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "_")}"; filename*=UTF-8''${encodeURIComponent(n)}`);
 		headers.set("content-security-policy", "sandbox; default-src 'none'");
+	}
+	if (access === "public" && !range && c.req.header("if-none-match") === obj.httpEtag) {
+		await obj.body?.cancel();
+		return new Response(null, {status:304, headers});
 	}
 	const r = obj.range;
 	if (range && r && obj.body) {
@@ -14139,7 +14199,15 @@ app.get("/img/*", async (c) => {
 	return new Response(obj.body, { headers });
 });
 // 外链图片代理：2026-11-23 安全修复后移到 services/ext-proxy.ts（位图白名单、逐跳校验重定向、沙箱响应头）
-app.get("/ext", (c) => handleExt(c));
+app.get("/ext", async (c) => {
+	const url = c.req.query('u') || '';
+	let normalized;
+	try { normalized = new URL(url).href } catch { return handleExt(c); }
+	const keys = [url, '/ext?u='+encodeURIComponent(url), '/ext?u='+encodeURIComponent(normalized), ...(url===normalized?[]:[normalized])];
+	const rules = await Promise.all([...new Set(keys)].map(key=>allowAutumnAsset(c,key)));
+	if (rules.includes('deny')) return privateAutumnResponse(c.notFound());
+	return handleExt(c,fetch,{privateView:rules.includes('private')});
+});
 var SITE_DESC = "把有趣的图，留给有趣的人。看图、回应、收藏、解密领红包。";
 var attr = (s) => s.replace(/[&"<>]/g, (ch) => ({
 	"&": "&amp;",
@@ -14171,7 +14239,7 @@ async function withMeta(c, meta) {
 	} }));
 }
 app.get("/m/:id{[0-9]+}", async (c) => {
-	const m = await c.env.DB.prepare(`SELECT ${MEME_COLS}, ${autumnImageTagged('m.id')} AS autumn_mask FROM ${MEME_FROM} WHERE m.id = ? AND m.hidden = 0${guestGalleryWhere(c)}`).bind(Number(c.req.param("id"))).first();
+	const m = await c.env.DB.prepare(`SELECT ${MEME_COLS}, ${autumnImageTagged('m.id')} AS autumn_mask FROM ${MEME_FROM} WHERE m.id = ? AND m.hidden = 0 AND ${autumnVisibleSql(await seesAutumn(c))}${guestGalleryWhere(c)}`).bind(Number(c.req.param("id"))).first();
 	if (!m) return withMeta(c, {
 		title: "这张梗图不存在",
 		desc: SITE_DESC
@@ -14179,8 +14247,8 @@ app.get("/m/:id{[0-9]+}", async (c) => {
 	const item = card(m);
 	const risky = !!m.nsfw || !!m.spoiler || !!m.autumn_mask;
 	return withMeta(c, {
-		title: m.title || snippet(m.content ?? "", 40) || `第 ${m.id} 张梗图`,
-		desc: snippet(m.content ?? "", 120) || `${m.author_name ?? "佚名"} 分享的梗图`,
+		title: m.autumn_restricted ? "天上人间 · 限群成员浏览" : m.title || snippet(m.content ?? "", 40) || `第 ${m.id} 张梗图`,
+		desc: m.autumn_restricted ? SITE_DESC : snippet(m.content ?? "", 120) || `${m.author_name ?? "佚名"} 分享的梗图`,
 		image: risky ? null : item.thumb ?? item.image
 	});
 });
@@ -14193,7 +14261,7 @@ app.get("/s/:name", async (c) => {
 	const r = await c.env.DB.prepare(`SELECT COUNT(*) AS n, MAX(created_at) AS last_at,
        (SELECT COALESCE(thumb_url, CASE WHEN image_key IS NOT NULL THEN '/img/' || image_key ELSE image_url END)
 		FROM memes m WHERE series = ?1 AND hidden = 0 AND nsfw = 0 AND NOT ${autumnImageTagged('m.id')} ORDER BY ld_likes + like_count DESC, id LIMIT 1) AS cover
-     FROM memes WHERE series = ?1 AND hidden = 0`).bind(name).first();
+     FROM memes m WHERE series = ?1 AND hidden = 0 AND ${autumnVisibleSql(await seesAutumn(c))}`).bind(name).first();
 	return withMeta(c, {
 		title: name + " · 图集",
 		desc: r?.n ? `${r.n} 张梗图` : SITE_DESC,

@@ -98,7 +98,7 @@ export async function mountAutumn(main, ctx) {
 
     function taggedCard(p) {
       const title = p.title || `图片帖 #${p.id}`
-      const cover = h('div', { class: 'au-cover au-tag-cover masked' }, memeImg(p.image, { loading: 'lazy' }))
+      const cover = h('div', { class: 'au-cover au-tag-cover masked' }, memeImg(p.image, { loading: 'lazy', viewOnly: true }))
       const reveal = h('button', { type: 'button', 'aria-label': '显示图片：' + title, onclick: () => {
         const masked = cover.classList.toggle('masked')
         reveal.textContent = masked ? '点击查看图片' : '遮住图片'
@@ -142,7 +142,7 @@ export async function mountAutumn(main, ctx) {
     function dayText(at) { const d = new Date((at + 28800) * 1000).toISOString().slice(0, 10), t = new Date(Date.now() + 288e5).toISOString().slice(0, 10); return d === t ? '今天' : d }
     function when(p) { return h('time', { class: 'muted' }, p.anon ? dayText(p.at) : fmtTime(p.at)) }
     function picture(m, attrs = {}) {
-      const img = h('img', { src: m.u, loading: 'lazy', decoding: 'async', alt: '', width: m.w || null, height: m.h || null, ...attrs })
+      const img = h('img', { src: m.u, loading: 'lazy', decoding: 'async', alt: '', draggable:false, oncontextmenu:e=>e.preventDefault(), width: m.w || null, height: m.h || null, ...attrs })
       img.addEventListener('error', () => img.replaceWith(h('span', { class: 'au-img-bad' }, '图片已不可用')))
       return img
     }

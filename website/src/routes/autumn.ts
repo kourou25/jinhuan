@@ -14,13 +14,19 @@ import { scrubMedia } from '../services/media-meta'
 import { AUTUMN_IMAGE_TAG_SQL, AUTUMN_IMAGE_TAGS, isAutumnImageTag, bjDay, ensureMemorial, memorialConfig, MEMORIAL_IDLE_DAYS, MEMORIAL_WHERE, sniffAutumnImage } from '../services/autumn'
 import { autumnTagListSql, autumnTagMatchSql, validateAutumnTags } from '../services/autumn-tags'
 import { registerAutumnTagRoutes } from './autumn-tags'
+import { autumnInlineRequest, autumnMediaHeaders, needAutumn, setPrivateAutumnResponse } from '../services/autumn-access'
+import { handleExt } from '../services/ext-proxy'
 import { seesCircle } from '../services/circle-tag'
 
 export const autumn = new Hono<Ctx>()
 autumn.use('/api/autumn/*', async (c, next) => {
   needUser(c)
   c.header('cache-control', 'private, no-store')
+  c.header('cdn-cache-control', 'no-store')
+  // Tag names and their submission workflow are taxonomy, not board content.
+  if (!/^\/api\/autumn\/tags(?:\/|$)/.test(c.req.path)) await needAutumn(c)
   await next()
+  setPrivateAutumnResponse(c)
 })
 
 registerAutumnTagRoutes(autumn)
@@ -44,6 +50,12 @@ autumn.get('/api/autumn/home', async (c) => {
   return c.json({ fresh_gifts: fresh!.n, boards: [['miss', '好久不见'], ...BOARDS.map((b) => [b.key, b.label]), ['tagged', '标签图片']], image_tags: AUTUMN_IMAGE_TAGS, opt_out: !!opt, owner: isOwner(c, u) })
 })
 
+const TAGGED_COVER = `CASE WHEN json_valid(m.gallery) AND length(m.gallery)>0 THEN (
+        SELECT COALESCE(NULLIF(json_extract(j.value,'$.t'),''), json_extract(j.value,'$.u'))
+        FROM json_each(m.gallery) j WHERE j.type='object'
+          AND COALESCE(json_extract(j.value,'$.k'),'') NOT IN ('v','f')
+          AND NULLIF(json_extract(j.value,'$.u'),'') IS NOT NULL ORDER BY j.key LIMIT 1
+      ) ELSE COALESCE(NULLIF(m.thumb_url,''), CASE WHEN m.image_key IS NOT NULL THEN '/img/'||m.image_key ELSE m.image_url END) END`
 // 只从图廊收录，保留原帖地址。每帖只取一张图片做封面，不把视频封面当作图片。
 autumn.get('/api/autumn/tagged', async (c) => {
   const u = needUser(c), tag = c.req.query('tag') || '', subtag = c.req.query('subtag') || '', before = c.req.query('before')
@@ -55,12 +67,7 @@ autumn.get('/api/autumn/tagged', async (c) => {
   const { results } = await c.env.DB.prepare(`WITH tagged AS (
     SELECT m.id, m.title, m.created_at, ${autumnTagListSql('m.autumn_tag_ids')} AS autumn_tags,
       (SELECT json_group_array(tag) FROM meme_tags WHERE meme_id=m.id AND ${AUTUMN_IMAGE_TAG_SQL}) AS tags,
-      CASE WHEN json_valid(m.gallery) AND length(m.gallery)>0 THEN (
-        SELECT COALESCE(NULLIF(json_extract(j.value,'$.t'),''), json_extract(j.value,'$.u'))
-        FROM json_each(m.gallery) j WHERE j.type='object'
-          AND COALESCE(json_extract(j.value,'$.k'),'') NOT IN ('v','f')
-          AND NULLIF(json_extract(j.value,'$.u'),'') IS NOT NULL ORDER BY j.key LIMIT 1
-      ) ELSE COALESCE(NULLIF(m.thumb_url,''), CASE WHEN m.image_key IS NOT NULL THEN '/img/'||m.image_key ELSE m.image_url END) END AS image
+      ${TAGGED_COVER} AS image
     FROM memes m
     WHERE m.hidden=0 AND m.id IN (SELECT meme_id FROM meme_tags WHERE ${tag ? 'tag=?' : AUTUMN_IMAGE_TAG_SQL})
       ${subtag ? 'AND '+autumnTagMatchSql('m.autumn_tag_ids') : ''}
@@ -69,8 +76,20 @@ autumn.get('/api/autumn/tagged', async (c) => {
   ) SELECT * FROM tagged WHERE image<>'' ORDER BY id DESC LIMIT ?`)
     .bind(...(tag ? [tag] : []), ...(subtag ? [subtag] : []), ...(cursor === null ? [] : [cursor]), pageSize + 1)
     .all<{ id: number; title: string | null; created_at: number; tags: string; image: string; autumn_tags:string }>()
-  const items = results.slice(0, pageSize).map((r) => ({ ...r, tags: JSON.parse(r.tags) as string[], autumn_tags:JSON.parse(r.autumn_tags) }))
+  const items = results.slice(0, pageSize).map((r) => ({ ...r, image: /^\/(?:img\/|api\/memes\/\d+\/social-media\/)/.test(r.image) ? r.image : `/api/autumn/tagged/${r.id}/cover`, tags: JSON.parse(r.tags) as string[], autumn_tags:JSON.parse(r.autumn_tags) }))
   return c.json({ items, next: results.length > pageSize ? items.at(-1)!.id : null })
+})
+
+autumn.get('/api/autumn/tagged/:id/cover', async (c) => {
+  if (!autumnInlineRequest(c)) return c.notFound()
+  const circle = await seesCircle(c.env, needUser(c))
+  let url = await c.env.DB.prepare(`SELECT ${TAGGED_COVER} AS image FROM memes m WHERE m.id=? AND m.hidden=0
+    AND EXISTS(SELECT 1 FROM meme_tags WHERE meme_id=m.id AND ${AUTUMN_IMAGE_TAG_SQL})
+    ${circle ? '' : "AND NOT EXISTS (SELECT 1 FROM meme_tags ct WHERE ct.meme_id=m.id AND (lower(ct.tag) LIKE '%！xx%' OR lower(ct.tag) LIKE '%!xx%'))"}`)
+    .bind(Number(c.req.param('id'))).first<string>('image')
+  if (url?.startsWith('/ext?')) url = new URL(url,c.req.url).searchParams.get('u')
+  if (!url || !/^https?:\/\//i.test(url)) return c.notFound()
+  return handleExt(c, fetch, {url, privateView:true})
 })
 
 // ---------- 好久不见：想念很久没来的朋友 ----------
@@ -279,15 +298,13 @@ for (const B of BOARDS) {
     if (!new RegExp(`^${B.prefix}/\\d{4}/\\d{2}/[a-f0-9]+\\.(jpg|png|gif|webp)$`).test(key)) return gone()
     const row = await c.env.DB.prepare(`SELECT 1 FROM uploads f WHERE f.key=?1 AND ((f.user_id=?2 AND f.used=0) OR EXISTS(SELECT 1 FROM autumn_media a JOIN ${B.posts} p ON p.id=a.post_id
       WHERE a.key=f.key AND a.board=?3 AND (p.hidden=0 OR (p.hidden=3 AND ?4=1))))`).bind(key, u.id, B.key, isMod(c, u) ? 1 : 0).first()
+    if (!autumnInlineRequest(c)) return gone()
     const obj = row && await c.env.BUCKET.get(key)
     if (!obj) return gone()
     const headers = new Headers()
     obj.writeHttpMetadata(headers)
-    headers.set('cache-control', 'private, no-store')
-    headers.set('cdn-cache-control', 'no-store')
+    autumnMediaHeaders(headers)
     headers.set('x-content-type-options', 'nosniff')
-    headers.set('cross-origin-resource-policy', 'same-origin')
-    headers.set('content-disposition', 'inline')
     headers.set('referrer-policy', 'no-referrer')
     return new Response(obj.body, { headers })
   })

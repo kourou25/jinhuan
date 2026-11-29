@@ -3,7 +3,8 @@ import type { Ctx } from '../types'
 import { needUser } from '../services/auth'
 import { boundedJson, fail, sameOrigin } from '../lib/http'
 import { now } from '../lib/time'
-import { AUTUMN_REVIEW_ROOM, normalizeAutumnTag, settleAutumnTags } from '../services/autumn-tags'
+import { AUTUMN_REVIEW_ROOM } from '../services/autumn-access'
+import { normalizeAutumnTag, settleAutumnTags } from '../services/autumn-tags'
 import { checkPollPosting, pollAnnouncement, pollInsert, type PollInput } from '../services/chat-polls'
 
 export function registerAutumnTagRoutes(app:Hono<Ctx>) {

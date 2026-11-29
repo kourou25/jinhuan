@@ -632,17 +632,17 @@ function richText(text, { md = false } = {}) {
 }
 
 // 外链图：直连失败时走边缘缓存代理，再失败显示占位
-function memeImg(src, attrs = {}) {
+function memeImg(src, { viewOnly = false, ...attrs } = {}) {
   // 文字帖没配图
   if (!src) return h('span', { class: 'img-text' }, icon('doc'))
-  const img = h('img', { referrerpolicy: 'no-referrer', decoding: 'async', alt: '', ...attrs })
+  const img = h('img', { referrerpolicy: 'no-referrer', decoding: 'async', alt: '', ...(viewOnly ? {draggable:false, oncontextmenu:e=>e.preventDefault()} : {}), ...attrs })
   img.addEventListener('error', () => {
     if (!img.dataset.fallback && /^https?:\/\//.test(src)) {
       img.dataset.fallback = '1'
       img.src = '/ext?u=' + encodeURIComponent(src)
     } else {
       const ph = h('span', { class: 'img-broken', role: 'button', tabindex: '0', title: '重新加载这张',
-        onclick: (e) => { e.stopPropagation(); ph.replaceWith(memeImg(src, attrs)) },
+        onclick: (e) => { e.stopPropagation(); ph.replaceWith(memeImg(src, {viewOnly,...attrs})) },
         onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); ph.click() } } },
       icon('image'), h('span', null, '图片没加载出来 · 点这里重试'))
       img.replaceWith(ph)
@@ -1255,7 +1255,7 @@ const kindBadge = (im) => im?.k && h('span', { class: 'kind-badge' }, KIND_LABEL
 // 卡片里的实况：静音循环，滑出屏幕自动停（vidIO）；省流量模式下只放封面
 const cellPic = (im, src, opts) => im?.k === 'l' && im.v && !navigator.connection?.saveData
   ? (() => { const v = liveOnce(h('video', { class: 'live-cell', src: im.v, poster: src, muted: true, playsinline: true, autoplay: true, preload: 'metadata', width: opts.width || null, height: opts.height || null, 'aria-label': opts.alt || '实况' })); vidIO.observe(v); return v })()
-  : memeImg(src, opts)
+  : memeImg(src, {viewOnly:im?.view_only,...opts})
 // 局部打码且保留了原图的：点一下看原图，再点一下恢复（看大图走右键菜单）
 function peekOrig(e, im) {
   if (!im?.o || maskTap() === 'view') return false
@@ -2487,6 +2487,7 @@ function mediaVideo(im, { auto = false, onOpen = null } = {}) {
   const live = im.k === 'l'
   const v = h('video', { src: im.v, poster: im.u || null, playsinline: true, preload: 'metadata', width: im.w || null, height: im.h || null,
     style: im.w && im.h ? { aspectRatio: `${im.w} / ${im.h}` } : null, controls: !live, muted: live, autoplay: auto || live })
+  if (im.view_only) { v.setAttribute('controlslist','nodownload'); v.addEventListener('contextmenu', e=>e.preventDefault()) }
   let disposed = false, waitingTimer
   const label = h('span', {}, '')
   const retry = h('button', { type: 'button', class: 'btn sm', onclick: async (e) => {
@@ -2536,9 +2537,11 @@ function openViewer(m, start = 0, { doc = document, seq = null, onClose = null }
   if (S.viewer) S.viewer.close(true)
   closePop()
   markSeen(m)
+  const viewOnly = !!m.autumn_view_only
   let imgs = m.images?.length ? m.images.slice() : [{ u: m.image, w: m.width, h: m.height }]
   let i = start
   const img = h('div', { class: 'vw-img' })
+  if (viewOnly) img.addEventListener('contextmenu', e=>e.preventDefault())
   const count = h('span', { class: 'vw-count' })
   const openRaw = h('a', { class: 'btn-icon', target: '_blank', rel: 'noopener noreferrer', title: '原图', 'aria-label': '原图' }, icon('ext'))
   const prev = h('button', { class: 'vw-nav prev', 'aria-label': '上一张', onclick: (e) => { e.stopPropagation(); go(-1) } }, icon('chevL'))
@@ -2606,7 +2609,7 @@ function openViewer(m, start = 0, { doc = document, seq = null, onClose = null }
   const endDrag = () => { drag = null; img.classList.remove('dragging') }
   img.addEventListener('pointerup', endDrag)
   img.addEventListener('pointercancel', endDrag)
-  img.addEventListener('dragstart', (e) => { if (zoomed) e.preventDefault() })
+  img.addEventListener('dragstart', (e) => { if (zoomed || viewOnly) e.preventDefault() })
   // 拖完松手产生的 click 不算「点空白关闭」
   img.addEventListener('click', (e) => { if (dragged) { dragged = false; e.stopPropagation() } }, true)
   // 手机双指捏合
@@ -2642,7 +2645,7 @@ function openViewer(m, start = 0, { doc = document, seq = null, onClose = null }
     const im = imgs[i]
     const src = raw && im.o ? im.o : im.u
     img.replaceChildren(im.v ? mediaVideo(im, { auto: true }) : memeImg(src, { width: im.w || null, height: im.h || null }))
-    origBtn.hidden = !im.o
+    origBtn.hidden = viewOnly || !im.o
     origBtn.textContent = raw ? '看打码版' : '看原图'
     origBtn.setAttribute('aria-pressed', raw && im.o ? 'true' : 'false')
     openRaw.href = im.v || src
@@ -2677,7 +2680,7 @@ function openViewer(m, start = 0, { doc = document, seq = null, onClose = null }
       h('span', { class: 'vw-title' }, m.title || ''), count, h('span', { class: 'grow' }),
       origBtn, zoomBtn,
       !S.modal && m.id > 0 && h('a', { class: 'btn btn-ghost sm', href: memeHref(m), 'data-link': '', onclick: close }, '详情与评论'),
-      openRaw,
+      !viewOnly && openRaw,
       h('button', { class: 'btn-icon vw-close', 'aria-label': '关闭', onclick: close }, icon('close'))),
     h('div', { class: 'vw-stage' }, img, prev, next))
   const root = h('div', { class: 'viewer', role: 'dialog', 'aria-label': '看大图', onclick: (e) => { if (tapClose(e)) close() } }, frame)
@@ -2729,7 +2732,7 @@ function renderDetail(panel, meme) {
     m.images.map((im, i) => h('figure', null,
       im.v ? mediaVideo(im, { onOpen: () => openViewer(m, i) })
         : h('button', { class: 'stage-img', type: 'button', onclick: (e) => peekOrig(e, im) || openViewer(m, i), 'aria-label': im.o ? '已打码，点一下看原图' : '看大图' },
-          memeImg(im.u, { loading: 'lazy', width: im.w, height: im.h }), cellMark(im))))))
+          memeImg(im.u, { loading: 'lazy', width: im.w, height: im.h, viewOnly: im.view_only }), cellMark(im))))))
   if (stage) { stage.dataset.blur = m.id; applyBlur(stage) }
   panel.replaceChildren(...nodes(stage, side))
 
@@ -3997,7 +4000,7 @@ function anchorsMenu(anchor) {
         const lb = dayLabel(a.day)
         return h('div', { class: 'anchor-row' },
           h('a', { class: 'anchor-go', href: `/?from=${a.day}&focus=${a.id}`, 'data-link': '', onclick: closePop },
-            h('span', thumbBlur('anchor-thumb', a.spoiler, a.autumn_mask), memeImg(a.thumb, { loading: 'lazy' })),
+            h('span', thumbBlur('anchor-thumb', a.spoiler, a.autumn_mask), memeImg(a.thumb, { loading: 'lazy', viewOnly: !!a.autumn_mask })),
             h('span', { class: 'anchor-text' }, h('strong', null, a.note || a.title || '没写备注'), h('span', { class: 'muted' }, `${lb.main} ${lb.sub} 的图`))),
           h('button', { class: 'btn-icon ghost sm', title: '删除锚点', 'aria-label': '删除锚点', onclick: async () => { await removeAnchor(a.id); closePop(); anchorsMenu(anchor) } }, icon('close')))
       }))
@@ -4074,7 +4077,7 @@ async function renderSeries() {
     list.removeAttribute('aria-hidden')
     list.replaceChildren(...rows.map((s) => h('a', { class: 'series-card', href: `/s/${encodeURIComponent(s.name)}${params.size ? '?' + params : ''}`, 'data-link': '' },
       h('div', { class: 'covers n' + Math.min(4, s.covers.length) },
-        s.covers.map((c) => h('div', thumbBlur('cv', c.spoiler, c.autumn_mask), memeImg(c.src, { loading: 'lazy', alt: '' })))),
+        s.covers.map((c) => h('div', thumbBlur('cv', c.spoiler, c.autumn_mask), memeImg(c.src, { loading: 'lazy', alt: '', viewOnly: !!c.autumn_mask })))),
       h('div', { class: 'series-body' },
         h('strong', null, s.name),
         s.desc && h('span', { class: 'series-desc' }, s.desc),
@@ -4656,7 +4659,7 @@ async function renderMe() {
     entry('账号安全','登录方式、绑定账号与安全设置','lock',{href:'/me/account'}),
     entry('52B 集卡包','查看已获得的角色卡片与卡包进度','sparkle',{onclick:e=>owner52CardsDialog(e.currentTarget)}),
     entry('生成邀请码','主站激活邀请码、邀请记录与奖励','users',{href:'/me/invites'}),
-    !document.documentElement.hasAttribute('data-newbie')&&entry('寄给我的想念',S.me.miss_gifts?`有 ${S.me.miss_gifts} 份新的礼物等你看`:'你不在的时候，朋友们送来的礼物','heart',{href:'/autumn/mine'}),
+    S.me.autumn_access&&!document.documentElement.hasAttribute('data-newbie')&&entry('寄给我的想念',S.me.miss_gifts?`有 ${S.me.miss_gifts} 份新的礼物等你看`:'你不在的时候，朋友们送来的礼物','heart',{href:'/autumn/mine'}),
     !document.documentElement.hasAttribute('data-newbie')&&entry('好久不见','设置很久没来时，是否出现在「好久不见」','leaf',{onclick:async()=>{
       try{
         const {opt_out}=await api('/autumn/home')
@@ -5690,11 +5693,10 @@ function puzzleForm() {
 
 // 图上右键：放大看 / 全屏看 / 原图 / 复制链接（按住 Shift 右键还是浏览器自己的菜单）
 document.addEventListener('contextmenu', (e) => {
-  if (e.shiftKey) return
   const cell = e.target.closest?.('.media .cell, .stage figure')
   const box = cell?.closest('[data-blur]')
   const m = box && ITEMS.get(Number(box.dataset.blur))
-  if (!m) return
+  if (!m || (e.shiftKey && !m.autumn_view_only)) return
   e.preventDefault()
   const i = Math.max(0, [...box.querySelectorAll('.cell, figure')].indexOf(cell))
   imageMenu(m, i, e)
@@ -5709,9 +5711,9 @@ function imageMenu(m, i, e) {
   openPop(anchor, h('div', { class: 'menu-list' },
     item('放大看图', 'search', () => openViewer(m, i)),
     item('全屏看图', 'image', () => { openViewer(m, i); S.viewer?.root.requestFullscreen?.().catch(() => {}) }),
-    item('新标签页打开原图', 'ext', () => open(url, '_blank', 'noopener')),
-    im.k !== 'v' && !im.v && item(/\.gif(?:\?|$)/i.test(url) ? '复制图片（静态）' : '复制原图', 'copy', () => copyImage(url, doc)),
-    item('复制图片链接', 'copy', () => copyText(new URL(url, location.href).href)),
+    !m.autumn_view_only && item('新标签页打开原图', 'ext', () => open(url, '_blank', 'noopener')),
+    !m.autumn_view_only && im.k !== 'v' && !im.v && item(/\.gif(?:\?|$)/i.test(url) ? '复制图片（静态）' : '复制原图', 'copy', () => copyImage(url, doc)),
+    !m.autumn_view_only && item('复制图片链接', 'copy', () => copyText(new URL(url, location.href).href)),
     !S.modal && item('查看详情', 'chat', () => navigate(memeHref(m)))))
 }
 
@@ -10766,7 +10768,7 @@ function chatToPost(m, pane, anchor, key, socialIndex) {
   drawSeg()
   const chips = h('div', { class: 'tag-pick' })
   const drawChips = (extra = []) => chips.replaceChildren(
-    ...[...TAG_PRESETS, ...extra].map((t) => h('button', { class: 'chip', type: 'button', onclick: () => go([t]) }, '#' + t)),
+    ...[...TAG_PRESETS.filter(t=>S.me?.autumn_access || !AUTUMN_IMAGE_TAGS.includes(t)), ...extra].map((t) => h('button', { class: 'chip', type: 'button', onclick: () => go([t]) }, '#' + t)),
     h('button', { class: 'chip ghost', type: 'button', onclick: () => go([]) }, '不加标签'))
   drawChips()
   allTags().then(drawChips)
@@ -12070,7 +12072,7 @@ async function forwardMeme(m, anchor) {
   const it = (g) => h('button', { class: 'menu-item', onclick: async () => {
     closePop()
     try {
-      await api(`/chat/groups/${g.id}/messages`, { method: 'POST', body: { body: `${m.title || '分享一张图'}\n${location.origin}/m/${m.id}` } })
+      await api(`/chat/groups/${g.id}/messages`, { method: 'POST', body: { body: `${m.autumn_view_only ? '分享一条限群成员浏览的帖子' : m.title || '分享一张图'}\n${location.origin}/m/${m.id}` } })
       toast(`已转发到「${g.name}」`, 'ok')
       CHAT.panes.forEach((p) => p.group.id === g.id && p.poll())
     } catch (e) { toast(e.message, 'err') }
@@ -13239,9 +13241,9 @@ async function renderAutumnRoute(){
   let left=false;onPageLeave(()=>{left=true});main.replaceChildren(loadingBox())
   try{
     if(!document.getElementById('autumn-styles'))document.head.append(h('link',{id:'autumn-styles',rel:'stylesheet',href:'/autumn.css?v=8ebbc908'}))
-    const {mountAutumn}=await import('/autumn.js?v=c15f870a');if(left)return
+    const {mountAutumn}=await import('/autumn.js?v=c807e16d');if(left)return
     await mountAutumn(main,{user:S.me,api,h,icon,onLeave:onPageLeave,navigate,toast,richText,avatar,fmtTime,confirm:window.siteConfirm,memeImg,makeAutumnTagPicker})
-  }catch(e){if(!left)main.replaceChildren(emptyState('死如秋叶暂时打不开',e.message,h('button',{class:'btn',onclick:renderAutumnRoute},'重试')))}
+  }catch(e){if(!left)main.replaceChildren(emptyState('死如秋叶暂时打不开',e.message,e.code==='autumn_members_only'?h('a',{class:'btn','data-link':'',href:'/chat'},'打开群聊'):h('button',{class:'btn',onclick:renderAutumnRoute},'重试')))}
 }
 async function renderDouRoute(){
   if(!S.me){main.replaceChildren(emptyState('登录后才能进入「斗」','武侠自动对战，只有自己开启的人才有角色',goHomeBtn('回首页')));return}

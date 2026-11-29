@@ -3,12 +3,13 @@
 // 且 fetch 自动跟随重定向，可借白名单域名上的跳转点取回任意外部内容并缓存 30 天。
 // 现在：只放行文件头核对过的位图；手动逐跳校验重定向；响应一律 nosniff + 沙箱 CSP；换缓存键让旧缓存失效。
 import type { Context } from 'hono'
+import { autumnMediaHeaders } from './autumn-access'
 
 const MAX_HOPS = 3
 const MAX_BYTES = 10 * 1024 * 1024
 const BITMAP = /^image\/(?:png|jpeg|gif|webp)(?:;|$)/i
 // 缓存键换前缀：旧版以原图地址为键缓存的响应（可能含 SVG）不再命中
-const CACHE_PREFIX = '/__ext_v2?u='
+const CACHE_PREFIX = '/__ext_v3?u='
 
 export function extHostAllowed(url: URL, hosts: string[]) {
   return url.protocol === 'https:' && !url.username && !url.password
@@ -35,13 +36,13 @@ export const EXT_SAFE_HEADERS = {
 const deny = (status: number, text: string) => new Response(text, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...EXT_SAFE_HEADERS } })
 
 type ExtEnv = { Bindings: { EXT_HOSTS?: string } }
-export async function handleExt(c: Context<ExtEnv>, fetcher: typeof fetch = fetch) {
+export async function handleExt(c: Pick<Context<ExtEnv>, 'req' | 'env' | 'executionCtx'>, fetcher: typeof fetch = fetch, {url: source, privateView = false}: {url?: string; privateView?: boolean} = {}) {
   let url: URL
-  try { url = new URL(c.req.query('u') ?? '') } catch { return deny(400, 'bad url') }
+  try { url = new URL(source ?? c.req.query('u') ?? '') } catch { return deny(400, 'bad url') }
   const hosts = (c.env.EXT_HOSTS ?? 'linux.do').split(',').map((s) => s.trim()).filter(Boolean)
   if (!extHostAllowed(url, hosts)) return deny(403, 'host not allowed')
 
-  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default
+  const cache = privateView ? undefined : (globalThis as { caches?: { default?: Cache } }).caches?.default
   const cacheKey = new Request(new URL(CACHE_PREFIX + encodeURIComponent(url.href), c.req.url).toString())
   const hit = await cache?.match(cacheKey)
   if (hit) return hit
@@ -51,7 +52,7 @@ export async function handleExt(c: Context<ExtEnv>, fetcher: typeof fetch = fetc
     up = await fetcher(current.toString(), {
       redirect: 'manual',
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; MemeHall/1.0)', accept: 'image/png,image/jpeg,image/gif,image/webp' },
-      cf: { cacheTtl: 2592000, cacheEverything: true },
+      cf: { cacheTtl: privateView ? 0 : 60, cacheEverything: !privateView },
     } as RequestInit)
     if (![301, 302, 303, 307, 308].includes(up.status)) break
     const location = up.headers.get('location')
@@ -71,7 +72,9 @@ export async function handleExt(c: Context<ExtEnv>, fetcher: typeof fetch = fetc
   const type = sniffBitmap(body)
   if (!type) return deny(415, 'unsupported image type')
 
-  const res = new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=2592000', ...EXT_SAFE_HEADERS } })
+  const headers = new Headers({ 'content-type': type, 'cache-control': 'public, no-cache', ...EXT_SAFE_HEADERS })
+  if (privateView) autumnMediaHeaders(headers)
+  const res = new Response(body, { headers })
   if (cache) c.executionCtx.waitUntil(cache.put(cacheKey, res.clone()))
   return res
 }
