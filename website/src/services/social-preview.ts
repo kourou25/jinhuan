@@ -4,7 +4,7 @@ import {fetchDouyinContent} from './social-douyin'
 import {weiboObjectId,parseWeiboPage} from './social-weibo'
 import {fetchOfficialEmbed} from './social-embed'
 import {fetchInstagramContent} from './social-instagram'
-export type Preview=XContent & {embed?:{provider:'instagram'|'tiktok'|'bilibili';url:string}}
+export type Preview=XContent & {embed?:{provider:'instagram'|'tiktok'|'bilibili';url:string};siteName?:string;published?:string;host?:string}
 const hosts={douyin:['www.douyin.com','douyin.com','v.douyin.com','www.iesdouyin.com','jingxuan.douyin.com'],weibo:['weibo.com','www.weibo.com','m.weibo.cn','m.weibo.com']}
 export function allowedRedirect(url:URL,provider:string){return url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&(hosts[provider as keyof typeof hosts]||[]).includes(url.hostname)}
 export function previewImage(raw:string,base:string,provider:string){

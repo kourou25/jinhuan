@@ -18,6 +18,7 @@ app = stamp(app, 'cipher.js', hash(read('cipher.js')))
 app = stamp(app, 'redpacket.js', hash(read('redpacket.js')))
 app = stamp(app, 'emoji-search.json', hash(read('emoji-search.json')))
 app = stamp(app, 'resource-memory.js', hash(read('resource-memory.js')))
+app = stamp(app, 'social-preview.js', hash(read('social-preview.js')))
 writeFileSync(new URL('app.js', pub), app)
 
 let html = read('index.html')

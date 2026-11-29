@@ -20,6 +20,7 @@
     "@hono/valibot-validator": "0.6.1",
     "@tanstack/react-query": "5.104.2",
     "hono": "^4.6.0",
+    "parse5": "8.0.0",
     "phaser": "4.2.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",

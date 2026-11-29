@@ -45,10 +45,11 @@ function webLinkCards(message, { h, api, onRemoval, imageLink }, available) {
   if (directImage) directImage.hash = ''
   return webPreviewLinks(message.body || '').map((link,index)=>({link,index}))
     .filter(({link})=>link.url!==directImage?.href).slice(0,available).map(({link,index})=>{
+    const source=h('span',{class:'cm-link-summary-source'},link.host)
     const title=h('strong',{class:'cm-link-summary-title'},link.host)
     const description=h('span',{class:'cm-link-summary-description',hidden:true})
     const card=h('a',{class:'cm-social cm-link-summary',href:link.url,target:'_blank',rel:'noopener noreferrer'},
-      h('span',{class:'cm-link-summary-source'},link.host),title,description)
+      h('span',{class:'cm-link-summary-content'},source,title,description))
     const abort=new AbortController()
     const IO=card.ownerDocument.defaultView.IntersectionObserver || IntersectionObserver
     const observer=new IO(async entries=>{
@@ -60,6 +61,15 @@ function webLinkCards(message, { h, api, onRemoval, imageLink }, available) {
           title.textContent=data.title||link.host
           description.textContent=data.description||''
           description.hidden=!data.description
+          const host=data.host||link.host
+          source.textContent=[data.siteName,host,data.published].filter(Boolean).filter((item,i,all)=>all.indexOf(item)===i).join(' · ')
+          source.title=source.textContent
+          const cover=`/api/chat/messages/${message.id}/preview/link/cover?index=${index}`
+          if(data.cover===cover){
+            const image=h('img',{class:'cm-link-summary-cover',alt:'',decoding:'async',referrerpolicy:'no-referrer'})
+            image.addEventListener('load',()=>{if(!abort.signal.aborted&&card.isConnected)card.append(image)},{once:true})
+            image.src=cover
+          }
         }
       }catch{/* 原链接始终可用。 */}
     },{rootMargin:'100px'})

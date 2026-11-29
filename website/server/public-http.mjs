@@ -55,7 +55,7 @@ export async function fetchPublicHttp(href, { signal, method = 'GET', headers = 
     },response=>{
       const status = response.statusCode
       const headers = new Headers()
-      for (const name of ['location','content-type','content-encoding']) {
+      for (const name of ['location','content-type','content-encoding','content-length']) {
         const value = response.headers[name]
         if (typeof value === 'string') headers.set(name,value)
       }

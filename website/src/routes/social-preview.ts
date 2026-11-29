@@ -11,7 +11,9 @@ import {weiboMediaUrl} from '../services/social-weibo'
 import {instagramMediaUrl} from '../services/social-instagram'
 import {fetchSocialVideo,SocialVideoError} from '../services/social-video'
 import {postShareLink} from '../services/social-post'
-import {emptyLinkPreview,fetchWebLinkPreview,previewText} from '../services/web-link-preview'
+import {emptyLinkPreview,fetchWebLinkCover,fetchWebLinkPreview,previewText,samePreviewHost} from '../services/web-link-preview'
+import {hiddenCircle,seesCircle} from '../services/circle-tag'
+import {EXT_SAFE_HEADERS} from '../services/ext-proxy'
 const failedMedia=new Map<string,number>()
 export async function socialMediaResponse(c:C,url:string,kind:'image'|'video',provider='x',alternates:string[]=[]){
  const allowed=provider==='douyin'?douyinMediaUrl:provider==='weibo'?weiboMediaUrl:provider==='instagram'?instagramMediaUrl:undefined
@@ -42,6 +44,14 @@ export async function socialMediaResponse(c:C,url:string,kind:'image'|'video',pr
 }
 const limits=new Map<number,{at:number;n:number}>()
 const pending=new Map<string,Promise<Awaited<ReturnType<typeof fetchPreview>>>>()
+const coverLimits=new Map<number,{at:number;n:number}>()
+const pendingCovers=new Map<string,ReturnType<typeof fetchWebLinkCover>>()
+const takePreviewQuota=(limits:Map<number,{at:number;n:number}>, id:number)=>{
+ const t=Date.now(),last=limits.get(id),limit=last&&t-last.at<60000?last:{at:t,n:0}
+ if(limit.n>=40)fail(429,'预览请求较多，请稍后再试')
+ if(limits.size>=2000&&!limits.has(id))limits.delete(limits.keys().next().value!)
+ limit.n++;limits.set(id,limit)
+}
 export const socialPreview=new Hono<Ctx>()
 async function sourceMessage(c:C){
  const u=needUser(c),id=Number(c.req.param('id')),index=Number(c.req.query('index')||0)
@@ -60,12 +70,10 @@ async function source(c:C){
 }
 export async function cachedSocialPreview(c:C,u:{id:number},link:Parameters<typeof fetchPreview>[0]|WebPreviewLink){
  c.header('Cache-Control','no-store')
- const key=new Request(new URL('/__social_preview_v6?url='+encodeURIComponent(link.url),c.req.url)),cache=caches.default
+ const prefix=link.provider==='web'?'/__web_link_preview_v2?url=':'/__social_preview_v6?url='
+ const key=new Request(new URL(prefix+encodeURIComponent(link.url),c.req.url)),cache=caches.default
  const hit=await cache.match(key);if(hit)return await hit.json<Awaited<ReturnType<typeof fetchPreview>>>()
- const t=Date.now(),last=limits.get(u.id),limit=last&&t-last.at<60000?last:{at:t,n:0}
- if(limit.n>=40)fail(429,'预览请求较多，请稍后再试')
- if(limits.size>=2000&&!limits.has(u.id))limits.delete(limits.keys().next().value!)
- limit.n++;limits.set(u.id,limit)
+ takePreviewQuota(limits,u.id)
  let work=pending.get(link.url)
  if(!work){if(pending.size>=60)fail(429,'预览忙碌，请稍后再试');work=link.provider==='web'
    ? fetchWebLinkPreview(link,c.env.PUBLIC_LINK_FETCH,new URL(c.req.url).hostname) : fetchPreview(link)
@@ -83,20 +91,52 @@ socialPreview.get('/api/chat/messages/:id/preview/bilibili',async c=>{
  if(!link?.short)fail(400,'该消息没有可解析的 B 站短链')
  return c.json(await cachedSocialPreview(c,u,link))
 })
-socialPreview.get('/api/chat/messages/:id/preview/link',async c=>{
+async function webLinkSource(c:C){
  const {u,body,index}=await sourceMessage(c)
  const link=webPreviewLinks(body)[index]
  if(!link)fail(400,'该消息没有可预览的网页链接')
+ return {u,link,index,siteHost:new URL(c.req.url).hostname}
+}
+socialPreview.get('/api/chat/messages/:id/preview/link',async c=>{
+ const {u,link,index,siteHost}=await webLinkSource(c)
  const url=new URL(link.url)
- if(url.hostname===new URL(c.req.url).hostname){
+ if(samePreviewHost(url.hostname,siteHost)){
   c.header('Cache-Control','no-store')
   const post=/^\/m\/([1-9]\d*)\/?$/.exec(url.pathname)
+  if(post&&(await hiddenCircle(c.env.DB)).ids.has(Number(post[1]))&&!await seesCircle(c.env,u))return c.json(emptyLinkPreview(link))
   const row=post ? await c.env.DB.prepare('SELECT title,content FROM memes WHERE id=? AND hidden=0')
     .bind(post[1]).first<{title:string;content:string}>() : null
-  return c.json(row?{title:previewText(row.title,96)||'尽欢帖子',description:previewText(row.content,144),available:true}:emptyLinkPreview(link))
+  return c.json(row?{title:previewText(row.title||'',104)||'尽欢帖子',description:previewText((row.content||'')
+    .replace(/\[(details|spoiler)(?:="[^"]*")?\][\s\S]*?\[\/\1\]/gi,' '),180),siteName:'尽欢',available:true}:emptyLinkPreview(link))
  }
- const {title,description,available}=await cachedSocialPreview(c,u,link)
- return c.json({title,description,available})
+ const {title,description,available,siteName,published,host,image}=await cachedSocialPreview(c,u,link)
+ return c.json({title,description,available,siteName,published,host,
+  cover: image ? `/api/chat/messages/${c.req.param('id')}/preview/link/cover?index=${index}` : undefined})
+})
+socialPreview.get('/api/chat/messages/:id/preview/link/cover',async c=>{
+ const {u,link,siteHost}=await webLinkSource(c)
+ if(samePreviewHost(link.host,siteHost))return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
+ const {image}=await cachedSocialPreview(c,u,link)
+ if(!image)return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
+ const key=new Request(new URL('/__web_link_cover_v1?url='+encodeURIComponent(image),c.req.url))
+ const cache=caches.default
+ let result=await cache.match(key)
+ if(!result){
+  takePreviewQuota(coverLimits,u.id)
+  let work=pendingCovers.get(image)
+  if(!work){
+   if(pendingCovers.size>=20)fail(429,'预览忙碌，请稍后再试')
+   work=fetchWebLinkCover(image,c.env.PUBLIC_LINK_FETCH,siteHost).finally(()=>pendingCovers.delete(image))
+   pendingCovers.set(image,work)
+  }
+  const cover=await work
+  result=cover?new Response(cover.bytes,{headers:{...EXT_SAFE_HEADERS,'Content-Type':cover.mime,'Cache-Control':'public, max-age=1800'}})
+    :new Response(null,{status:404,headers:{'Cache-Control':'public, max-age=60'}})
+  c.executionCtx.waitUntil(cache.put(key,result.clone()))
+ }
+ const headers=new Headers(result.headers)
+ headers.set('Cache-Control','no-store')
+ return new Response(result.body,{status:result.status,headers})
 })
 socialPreview.get('/api/social/preview',async c=>{
  const u=needUser(c),link=postShareLink(c.req.query('share'))
