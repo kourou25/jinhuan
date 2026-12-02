@@ -413,6 +413,67 @@ def check_reconnect(sender, receiver, tag):
     print(f"通过断线 HTTP 补收、重新建立实时连接和 WS 补收验收，消息 {offline}、{mid}、{missed}")
 
 
+def check_resume_from_background(sender, receiver, tag):
+    page = receiver.page
+    previous = receiver.wait_socket_ready()
+    receiver.go_latest()
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+        delete document.hidden;
+    }""")
+    assert receiver.connections == previous, "短暂切回前台时重新连接了 WS"
+
+    # 模拟后台停留一分钟。旧连接保持打开，但消息帧不再到达页面。
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        const now = Date.now;
+        Date.now = () => now() - 61_000;
+        try {
+            window.dispatchEvent(new Event('blur'));
+            document.dispatchEvent(new Event('visibilitychange'));
+        } finally {
+            Date.now = now;
+        }
+    }""")
+    receiver.held_batches = []
+    try:
+        missed_body = f"后台恢复补收验收 {tag}"
+        missed = sender.send(missed_body)
+        receiver.wait_frame("batch", mid=missed, after_connection=previous - 1)
+        assert receiver.held_batches and not receiver.sockets[-1].is_closed(), "未复现旧连接仍打开但消息帧未送达"
+        expect(receiver.row(missed)).to_have_count(0)
+    finally:
+        receiver.held_batches = None
+
+    start = len(receiver.requests)
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+        delete document.hidden;
+    }""")
+    receiver.wait_frame("ready", after_connection=previous)
+    assert receiver.connections == previous + 1, "切回前台应只重新连接一次"
+    assert receiver.message_gets(start, incremental=True), "旧连接未及时恢复时没有启动 HTTP 补拉"
+    expect(receiver.row(missed)).to_have_count(1)
+    receiver.go_latest()
+    receiver.see(missed, missed_body)
+
+    after_ready = len(receiver.requests)
+    resumed_body = f"后台恢复后实时验收 {tag}"
+    resumed = sender.send(resumed_body)
+    receiver.wait_frame("batch", mid=resumed, after_connection=previous)
+    expect(receiver.row(resumed)).to_have_count(1)
+    assert not receiver.message_gets(after_ready, incremental=True), "新订阅就绪后仍在轮询群消息"
+    receiver.go_latest()
+    receiver.see(resumed, resumed_body)
+    print(f"通过后台恢复验收，旧连接未关闭时自动补回 {missed}，新连接继续推送 {resumed}")
+
+
 def open_old_overlay(client, before):
     response = client.context.request.get(f"{client.origin}{client.messages}", params={"before": before})
     assert response.ok, f"读取历史验收消息失败，HTTP {response.status}"
@@ -815,6 +876,7 @@ def main():
             check_read_burst(sender, receiver, tag)
             check_read_leave(sender, receiver, tag)
             check_reconnect(sender, receiver, tag)
+            check_resume_from_background(sender, receiver, tag)
             check_old_window(sender, receiver, args, tag)
             check_shadow(sender, receiver, args, tag)
             check_popout(sender, receiver, tag)

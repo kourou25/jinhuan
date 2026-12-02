@@ -7637,10 +7637,30 @@ const chatReads = createChatReadQueue({
   onConfirmed: confirmChatRead,
 })
 const chatPacketOwner = new WeakMap()
+const CHAT_RESUME_IDLE_MS = 60000
+let chatInactiveAt = document.hidden ? Date.now() : null
+function markChatInactive() {
+  chatInactiveAt ??= Date.now()
+}
+function resumeChatAfterIdle() {
+  if (document.hidden || chatInactiveAt === null) return
+  const idle = Date.now() - chatInactiveAt
+  chatInactiveAt = null
+  if (idle >= CHAT_RESUME_IDLE_MS) chatRealtime.resume({ reconnect: true })
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) markChatInactive()
+  else resumeChatAfterIdle()
+})
+addEventListener('blur', markChatInactive)
+addEventListener('focus', resumeChatAfterIdle)
 addEventListener('offline', () => chatRealtime.pause())
 addEventListener('online', () => { chatRealtime.resume(); void chatReads.flush() })
 addEventListener('pagehide', () => { void chatReads.flush(undefined, { departing: true }); chatRealtime.pause() })
-addEventListener('pageshow', () => chatRealtime.resume())
+addEventListener('pageshow', () => {
+  chatInactiveAt = document.hidden ? Date.now() : null
+  chatRealtime.resume()
+})
 const onChat = (fn) => { CHAT.subs.add(fn); return () => CHAT.subs.delete(fn) }
 function chatCommandId() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()

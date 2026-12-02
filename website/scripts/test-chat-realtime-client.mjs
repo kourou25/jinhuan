@@ -6,13 +6,15 @@ function fixture(t) {
   const sockets = [], requests = [], stops = []
   let userId = 1
   class Socket extends EventTarget {
+    static CONNECTING = 0
     static OPEN = 1
-    readyState = 0
+    static CLOSED = 3
+    readyState = Socket.CONNECTING
     sent = []
     constructor() { super(); sockets.push(this) }
     send(data) { this.sent.push(JSON.parse(data)) }
     open() { this.readyState = Socket.OPEN; this.dispatchEvent(new Event('open')) }
-    close() { this.readyState = 3; this.dispatchEvent(new Event('close')) }
+    close() { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event('close')) }
     receive(data) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })) }
     subscribed(group) { return this.sent.findLast(frame => frame.type === 'subscribe' && frame.group === group).subscription }
   }
@@ -156,6 +158,50 @@ test('旧连接、切换账号的回包均不得交付给任何面板', async t 
   await complete(f.requests[1], [message(1)])
   assert.deepEqual(previous.events, [['fallback', undefined]])
   assert.deepEqual(next.events, [])
+})
+
+test('强制恢复同步切回 HTTP，从各群已交付游标重订阅并丢弃旧连接回包', async t => {
+  const f = fixture(t)
+  const first = f.watch(1, 5), second = f.watch(2, 10)
+  const [ws] = f.sockets
+  ws.open()
+  receive(ws, 1, { type: 'ready', cursor: 5, now: 10 })
+  receive(ws, 2, { type: 'ready', cursor: 10, now: 10 })
+  receive(ws, 1, notify(5, 6))
+  receive(ws, 2, notify(10, 11))
+  receive(ws, 1, notify(6, 7, [7]))
+  receive(ws, 1, notify(7, 8))
+  const [pending] = f.requests
+
+  f.realtime.resume()
+  assert.deepEqual(f.sockets, [ws])
+  assert.equal(pending.signal.aborted, false)
+  assert.deepEqual(first.events.map(([type]) => type), ['ready', 'batch'])
+  assert.deepEqual(second.events.map(([type]) => type), ['ready', 'batch'])
+
+  f.realtime.resume({ reconnect: true })
+  assert.deepEqual(first.events.at(-1), ['fallback', undefined], '恢复调用返回前通知第一个群切回 HTTP')
+  assert.deepEqual(second.events.at(-1), ['fallback', undefined], '恢复调用返回前通知第二个群切回 HTTP')
+  assert.equal(ws.readyState, ws.constructor.CLOSED)
+  assert.equal(pending.signal.aborted, true)
+  assert.equal(f.sockets.length, 2)
+  const replacement = f.sockets[1]
+  f.realtime.resume({ reconnect: true })
+  assert.equal(f.sockets.length, 2)
+  replacement.open()
+  assert.deepEqual(replacement.sent.map(({ group, cursor }) => [group, cursor]), [[1, 6], [2, 11]])
+
+  receive(ws, 1, notify(8, 9, [9]))
+  await complete(pending, [message(7)])
+  assert.equal(f.requests.length, 1)
+  assert.deepEqual(first.events.map(([type]) => type), ['ready', 'batch', 'fallback'])
+  assert.deepEqual(second.events.map(([type]) => type), ['ready', 'batch', 'fallback'])
+
+  receive(replacement, 1, notify(6, 7))
+  receive(replacement, 1, { type: 'ready', cursor: 7, now: 20 })
+  receive(replacement, 2, { type: 'ready', cursor: 11, now: 20 })
+  assert.deepEqual(first.events.slice(-2).map(([type, data]) => [type, data?.cursor ?? data]), [['batch', 7], ['ready', 20]])
+  assert.deepEqual(second.events.at(-1), ['ready', 20])
 })
 
 for (const [status, action, code] of [

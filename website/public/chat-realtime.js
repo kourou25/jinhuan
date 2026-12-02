@@ -220,12 +220,12 @@ export function createChatRealtime(getUser, loadMessages) {
     retryTimer = setTimeout(() => { retryTimer = null; connect() }, delay)
   }
 
-  function disconnected() {
+  function disconnected(retryConnection = true) {
     close()
     for (const group of groups.values()) {
       for (const { listener } of group.members) listener.fallback?.()
     }
-    retry()
+    if (retryConnection) retry()
   }
 
   function send(frame) {
@@ -423,6 +423,13 @@ export function createChatRealtime(getUser, loadMessages) {
   return {
     watch,
     pause() { paused = true; disconnected() },
-    resume() { paused = false; clearTimeout(retryTimer); retryTimer = null; connect() },
+    resume({ reconnect = false } = {}) {
+      // 回到前台后重订阅。旧连接即使仍显示在线，也先让面板恢复 HTTP 补拉。
+      if (reconnect && socket && socket.readyState !== WebSocket.CONNECTING) disconnected(false)
+      paused = false
+      clearTimeout(retryTimer)
+      retryTimer = null
+      connect()
+    },
   }
 }
