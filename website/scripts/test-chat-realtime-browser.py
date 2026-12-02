@@ -460,7 +460,7 @@ def check_resume_from_background(sender, receiver, tag):
     assert receiver.connections == previous + 1, "切回前台应只重新连接一次"
     assert receiver.message_gets(start, incremental=True), "旧连接未及时恢复时没有启动 HTTP 补拉"
     expect(receiver.row(missed)).to_have_count(1)
-    receiver.go_latest()
+    receiver.row(missed).scroll_into_view_if_needed()
     receiver.see(missed, missed_body)
 
     after_ready = len(receiver.requests)
@@ -469,7 +469,8 @@ def check_resume_from_background(sender, receiver, tag):
     receiver.wait_frame("batch", mid=resumed, after_connection=previous)
     expect(receiver.row(resumed)).to_have_count(1)
     assert not receiver.message_gets(after_ready, incremental=True), "新订阅就绪后仍在轮询群消息"
-    receiver.go_latest()
+    # 恢复时保留原阅读位置，离屏消息的正文要等滚到该行才会渲染。
+    receiver.row(resumed).scroll_into_view_if_needed()
     receiver.see(resumed, resumed_body)
     print(f"通过后台恢复验收，旧连接未关闭时自动补回 {missed}，新连接继续推送 {resumed}")
 
