@@ -32,7 +32,6 @@ export const chatActivationRequired = (env: Env, host: string) =>
   env.MAIN_ACTIVATION === 'required' && host !== 'cc.52dmeme.com'
 
 export async function authenticateChatRealtime(request: Request, env: Env, ctx?: ExecutionContext): Promise<ChatRealtimeAuth | null> {
-  if (!env.CHAT_REALTIME?.groups.size) return null
   const c = new Context<Ctx>(request, { env, executionCtx: ctx })
   const sid = getCookie(c, 'sid')
   if (!sid) return null

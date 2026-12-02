@@ -1,4 +1,5 @@
 import { WebSocket, WebSocketServer } from 'ws'
+import { createChatRpc, MAX_RPC_REQUEST_BYTES } from './chat-rpc.mjs'
 
 const ENDPOINT = '/api/chat/ws'
 const PAGE_SIZE = 32
@@ -8,6 +9,7 @@ const PING_MS = 30000
 const MAX_CONNECTIONS = 1024
 const MAX_SUBSCRIPTIONS = 8
 const MAX_READERS = 8
+const MAX_SUBSCRIPTION_BYTES = 2048
 const MAX_QUEUE_BYTES = 512 * 1024
 const MAX_FRAMES_PER_SWEEP = 64
 const TURN_BUDGET_MS = 8
@@ -21,7 +23,7 @@ const isId = (n) => isCursor(n) && n > 0
 function deliveryFrame(access, projection) {
   if (projection.resync) return null
   if (!access.notifyOnly) return { type: 'batch', items: projection.items, changed: projection.changed }
-  // 站长的匿名群通知只含消息编号，当前可见内容由同一会话通过 HTTP 读取。
+  // 站长的匿名群推送只含消息编号，详情由同一会话主动回读。
   const { itemIds, changedIds } = projection
   if (!Array.isArray(itemIds) || !Array.isArray(changedIds) || itemIds.length + changedIds.length > PAGE_SIZE ||
       !itemIds.every(isId) || !changedIds.every(isId)) return null
@@ -86,12 +88,13 @@ export function createChatRealtime(groupsConfig, openReader) {
   }
 }
 
-export function attachChatRealtime(server, env, api, context, makeRequest) {
+export function attachChatRealtime(server, env, api, context, makeRequest, dispatchWorker) {
   const realtime = env.CHAT_REALTIME
   const { DB } = env
   const wss = new WebSocketServer({
     noServer: true, clientTracking: false, perMessageDeflate: false,
-    maxPayload: 2048, maxFragments: 16, maxBufferedChunks: 64,
+    maxPayload: dispatchWorker ? MAX_RPC_REQUEST_BYTES : MAX_SUBSCRIPTION_BYTES,
+    maxFragments: 16, maxBufferedChunks: 64,
   })
   const clients = new Set()
   const handshakes = new Set()
@@ -103,6 +106,7 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
   let revisitStreams = false
   let mergeTimer
   let continuation
+  const rpc = createChatRpc(env, api, context, dispatchWorker, MAX_QUEUE_BYTES, sendFrame)
 
   function wake() {
     if (closed || !streams.size) return
@@ -138,22 +142,26 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
     }
   }
 
-  function send(sub, data) {
-    const { client, group, subscription } = sub
-    const { ws } = client
+  function sendFrame(ws, text, bytes = Buffer.byteLength(text)) {
     if (ws.readyState !== WebSocket.OPEN) return false
-    const text = JSON.stringify({ ...data, group, subscription })
-    const bytes = Buffer.byteLength(text)
-    if (bytes > MAX_QUEUE_BYTES) {
-      stop(sub, 'reset')
-      return false
-    }
     if (ws.bufferedAmount + bytes > MAX_QUEUE_BYTES) {
       ws.terminate()
       return false
     }
     ws.send(text)
     return true
+  }
+
+  function send(sub, data) {
+    const { client, group, subscription } = sub
+    if (client.ws.readyState !== WebSocket.OPEN) return false
+    const text = JSON.stringify({ ...data, group, subscription })
+    const bytes = Buffer.byteLength(text)
+    if (bytes > MAX_QUEUE_BYTES) {
+      stop(sub, 'reset')
+      return false
+    }
+    return sendFrame(client.ws, text, bytes)
   }
 
   function stop(sub, type) {
@@ -164,6 +172,7 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
   }
 
   function receive(client, bytes, binary) {
+    if (closed || client.ws.readyState !== WebSocket.OPEN) return
     const now = Date.now()
     if (now >= client.commandWindow) {
       client.commandWindow = now + 5000
@@ -172,7 +181,8 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
     if (binary || ++client.commands > 64) return client.ws.terminate()
     let command
     try { command = JSON.parse(bytes.toString()) } catch {}
-    if (!command || !isId(command.group) || (command.subscription !== undefined && !isId(command.subscription))) {
+    if (command?.type === 'rpc_request') return rpc.receive(client, command)
+    if (bytes.length > MAX_SUBSCRIPTION_BYTES || !command || !isId(command.group) || (command.subscription !== undefined && !isId(command.subscription))) {
       return client.ws.close(1008, '无效的订阅请求')
     }
     const { group, cursor, subscription, type, mode = 'live', generation } = command
@@ -193,9 +203,9 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
     wake()
   }
 
-  function connect(ws, auth) {
+  function connect(ws, auth, request) {
     const authKey = api.chatRealtimeAuthKey(auth)
-    const client = { ws, auth, authKey, groups: new Map(), alive: true, commandWindow: 0, commands: 0 }
+    const client = { ws, auth, authKey, request, groups: new Map(), rpcInFlight: new Set(), alive: true, commandWindow: 0, commands: 0 }
     clients.add(client)
     ws.on('error', () => ws.terminate())
     ws.on('pong', () => { client.alive = true })
@@ -204,6 +214,7 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
       for (const group of client.groups.keys()) remove(client, group)
       clients.delete(client)
     })
+    rpc.start(client)
   }
 
   function reject(socket, code, reason) {
@@ -227,7 +238,7 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
       if (closed || socket.destroyed) return
       if (!auth) return reject(socket, 401, 'Unauthorized')
       wss.handleUpgrade(req, socket, head, (ws) => {
-        connect(ws, auth)
+        connect(ws, auth, request)
         socket.resume()
       })
     } catch (error) {
@@ -415,6 +426,7 @@ export function attachChatRealtime(server, env, api, context, makeRequest) {
     }, 1000)
     await Promise.all(closing)
     clearTimeout(deadline)
+    await rpc.drain()
     wss.close()
     realtime.close()
   }

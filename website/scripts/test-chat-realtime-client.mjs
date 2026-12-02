@@ -23,6 +23,7 @@ function fixture(t) {
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true })
   t.after(() => {
     for (const stop of stops.reverse()) stop()
+    realtime.pause()
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)
       else delete globalThis[key]
@@ -46,7 +47,7 @@ function fixture(t) {
         reset: () => events.push(['reset']),
         disabled: () => events.push(['disabled']),
       })
-      stops.push(stop)
+      if (stop) stops.push(stop)
       return { events, stop }
     },
   }
@@ -56,6 +57,16 @@ const notify = (from, cursor, item_ids = [], changed_ids = []) => ({
   type: 'notify', from, cursor, state_cursor: cursor, item_ids, changed_ids,
 })
 const message = (id, group_id = 1) => ({ id, group_id, body: '合成消息', user: { name: '合成角色' } })
+const rpcReady = (user_id = 1) => ({ type: 'rpc_ready', version: 1, user_id })
+const rpcPath = '/chat/groups/1/messages'
+const canFallback = error => error.chatRpcFallback === true && error.chatRpcDispatched === false
+const canFallbackAfterDispatch = error => error.chatRpcFallback === true && error.chatRpcDispatched === true
+const isAbort = error => error.name === 'AbortError' && error.chatRpcFallback !== true
+
+function receiveRpcResult(socket, id, status = 200, data = {}) {
+  socket.receive({ type: 'rpc_result', id, status, data })
+}
+
 function receive(socket, group, frame, subscription = socket.subscribed(group)) {
   socket.receive({ ...frame, group, subscription })
 }
@@ -63,6 +74,203 @@ async function complete(request, items) {
   request.resolve({ items })
   await Promise.resolve()
 }
+
+test('首屏 RPC 在订阅前建立连接并等待能力声明，同一套接字保留业务响应', async t => {
+  const f = fixture(t)
+  const first = f.realtime.request({ method: 'GET', path: rpcPath })
+  const [ws] = f.sockets
+  ws.open()
+  assert.deepEqual(ws.sent, [])
+  ws.receive(rpcReady())
+  const [{ id }] = ws.sent
+  assert.ok(Number.isSafeInteger(id) && id > 0)
+  assert.deepEqual(ws.sent[0], { type: 'rpc_request', id, method: 'GET', path: rpcPath })
+  const data = { items: [message(1)], realtime_cursor: 1 }
+  receiveRpcResult(ws, id, 200, data)
+  assert.deepEqual(await first, { status: 200, data })
+
+  const pane = f.watch(1, 1)
+  assert.deepEqual(f.sockets, [ws])
+  receive(ws, 1, { type: 'ready', cursor: 1, now: 20 })
+  assert.deepEqual(pane.events, [['ready', 20]])
+
+  const body = { body: '发送消息' }, command = 'synthetic-command-1'
+  const rejectedSend = f.realtime.request({ method: 'POST', path: rpcPath, body, command })
+  const send = ws.sent.at(-1)
+  assert.deepEqual(send, { type: 'rpc_request', id: send.id, method: 'POST', path: rpcPath, body, command })
+  const conflict = { code: 'chat_command_conflict' }
+  receiveRpcResult(ws, send.id, 409, conflict)
+  assert.deepEqual(await rejectedSend, { status: 409, data: conflict })
+
+  const tooLarge = { code: 'chat_rpc_response_too_large' }
+  const read = f.realtime.request({ method: 'GET', path: rpcPath })
+  receiveRpcResult(ws, ws.sent.at(-1).id, 413, tooLarge)
+  await assert.rejects(read, canFallbackAfterDispatch)
+  const mutation = f.realtime.request({ method: 'POST', path: rpcPath, body, command })
+  receiveRpcResult(ws, ws.sent.at(-1).id, 413, tooLarge)
+  assert.deepEqual(await mutation, { status: 413, data: tooLarge })
+  const groupList = f.realtime.request({ method: 'GET', path: '/chat/groups' })
+  receiveRpcResult(ws, ws.sent.at(-1).id, 409, { code: 'chat_rpc_group_list_changed' })
+  await assert.rejects(groupList, canFallbackAfterDispatch)
+  const unavailable = f.realtime.request({ method: 'GET', path: rpcPath })
+  ws.receive({ type: 'rpc_unavailable', id: ws.sent.at(-1).id })
+  await assert.rejects(unavailable, canFallback)
+})
+
+test('旧版或不同版本网关只在首次握手等待，重连后重新协商', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fixture(t)
+  const get = () => f.realtime.request({ method: 'GET', path: rpcPath })
+  const legacy = assert.rejects(get(), canFallback)
+  const [ws] = f.sockets
+  ws.open()
+  t.mock.timers.tick(1000)
+  await legacy
+  ws.receive(rpcReady())
+  await assert.rejects(get(), canFallback)
+  assert.deepEqual(ws.sent, [])
+
+  ws.close()
+  const unsupported = assert.rejects(get(), canFallback)
+  const replacement = f.sockets.at(-1)
+  replacement.open()
+  replacement.receive({ type: 'rpc_ready', version: 2 })
+  await unsupported
+  await assert.rejects(get(), canFallback)
+  assert.deepEqual(replacement.sent, [])
+
+  replacement.close()
+  const result = get()
+  const current = f.sockets.at(-1)
+  current.open()
+  current.receive(rpcReady())
+  receiveRpcResult(current, current.sent[0].id)
+  assert.deepEqual(await result, { status: 200, data: {} })
+})
+
+test('建连和业务响应分别计时，超时、断线与在途上限可以回落 HTTP', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = fixture(t)
+  const get = () => f.realtime.request({ method: 'GET', path: rpcPath })
+  const waiting = assert.rejects(get(), canFallback)
+  const [ws] = f.sockets
+  t.mock.timers.tick(1000)
+  await waiting
+  ws.open()
+  ws.receive(rpcReady())
+  assert.deepEqual(ws.sent, [])
+
+  const delayed = assert.rejects(get(), canFallbackAfterDispatch)
+  const delayedId = ws.sent.at(-1).id
+  t.mock.timers.tick(1000)
+  assert.equal(ws.sent.length, 1)
+  const next = get()
+  const nextId = ws.sent.at(-1).id
+  receiveRpcResult(ws, nextId, 201, { id: 1 })
+  assert.deepEqual(await next, { status: 201, data: { id: 1 } })
+  t.mock.timers.tick(3000)
+  await delayed
+  receiveRpcResult(ws, delayedId)
+
+  const pending = Array.from({ length: 8 }, () => assert.rejects(get(), canFallbackAfterDispatch))
+  const sent = ws.sent.length
+  await assert.rejects(get(), canFallback)
+  assert.equal(ws.sent.length, sent)
+  ws.close()
+  await Promise.all(pending)
+})
+
+test('取消等待和在途 RPC，切换账号关闭旧连接且不提示 HTTP 回落', async t => {
+  const f = fixture(t)
+  const waiting = new AbortController()
+  const first = assert.rejects(f.realtime.request({ method: 'GET', path: rpcPath, signal: waiting.signal }), isAbort)
+  const [ws] = f.sockets
+  waiting.abort(new Error('调用方取消'))
+  await first
+  ws.open()
+  ws.receive(rpcReady())
+  assert.deepEqual(ws.sent, [])
+
+  const inFlight = new AbortController()
+  const second = assert.rejects(f.realtime.request({ method: 'GET', path: rpcPath, signal: inFlight.signal }), isAbort)
+  const canceledId = ws.sent.at(-1).id
+  inFlight.abort()
+  const previous = assert.rejects(f.realtime.request({ method: 'GET', path: rpcPath }), isAbort)
+  const previousId = ws.sent.at(-1).id
+  receiveRpcResult(ws, canceledId)
+  await second
+  f.setUser(2)
+  f.realtime.syncUser()
+  assert.equal(ws.readyState, ws.constructor.CLOSED)
+  await previous
+
+  const next = f.realtime.request({ method: 'GET', path: rpcPath })
+  const replacement = f.sockets.at(-1)
+  replacement.open()
+  replacement.receive(rpcReady(2))
+  const currentId = replacement.sent.at(-1).id
+  receiveRpcResult(ws, previousId, 200, { account: 1 })
+  receiveRpcResult(ws, currentId, 200, { account: 1 })
+  receiveRpcResult(replacement, currentId, 200, { account: 2 })
+  assert.deepEqual(await next, { status: 200, data: { account: 2 } })
+})
+
+for (const [label, userId] of [['缺少账号', undefined], ['账号不符', 2]]) {
+  test(`v1 能力声明${label}时取消请求和订阅，切换账号后恢复`, async t => {
+    const f = fixture(t)
+    const get = () => f.realtime.request({ method: 'GET', path: rpcPath })
+    const pane = f.watch(1)
+    const result = assert.rejects(get(), isAbort)
+    const [ws] = f.sockets
+    ws.open()
+    ws.receive({ ...rpcReady(), user_id: userId })
+    await result
+    assert.equal(f.realtime.isSessionBlocked(), true)
+    assert.equal(ws.readyState, ws.constructor.CLOSED)
+    assert.deepEqual(ws.sent.map(frame => frame.type), ['subscribe'])
+    receive(ws, 1, { type: 'ready', cursor: 0, now: 20 })
+    f.realtime.pause()
+    f.realtime.resume({ reconnect: true })
+    assert.deepEqual(pane.events, [])
+    assert.equal(f.watch(2).stop, undefined)
+    assert.deepEqual(f.sockets, [ws])
+    await assert.rejects(get(), isAbort)
+
+    f.setUser(-2)
+    f.realtime.syncUser()
+    assert.equal(f.realtime.isSessionBlocked(), false)
+    const next = get()
+    const replacement = f.sockets.at(-1)
+    replacement.open()
+    replacement.receive(rpcReady(-2))
+    receiveRpcResult(replacement, replacement.sent[0].id)
+    assert.deepEqual(await next, { status: 200, data: {} })
+  })
+}
+
+test('服务端会话变更回执会取消在途请求及通知补取，不触发群轮询', async t => {
+  const f = fixture(t)
+  const pane = f.watch(1)
+  const [ws] = f.sockets
+  ws.open()
+  ws.receive(rpcReady())
+  receive(ws, 1, notify(0, 1, [1]))
+  const get = () => f.realtime.request({ method: 'GET', path: rpcPath })
+  const ordinary = get()
+  receiveRpcResult(ws, ws.sent.at(-1).id, 401, { code: 'other_business_error' })
+  assert.deepEqual(await ordinary, { status: 401, data: { code: 'other_business_error' } })
+
+  const request = assert.rejects(get(), isAbort)
+  const concurrent = assert.rejects(get(), isAbort)
+  receiveRpcResult(ws, ws.sent.at(-1).id, 401, { code: 'chat_rpc_session_changed' })
+  await Promise.all([request, concurrent])
+  assert.equal(f.requests[0].signal.aborted, true)
+  assert.equal(f.realtime.isSessionBlocked(), true)
+  assert.equal(ws.readyState, ws.constructor.CLOSED)
+  await complete(f.requests[0], [message(1)])
+  assert.deepEqual(pane.events, [])
+  await assert.rejects(get(), isAbort)
+})
 
 test('站长通知按群串行补取，按通知编号重组，共享订阅只拉一次，普通批次同步交付', async t => {
   const f = fixture(t)

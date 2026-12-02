@@ -1,9 +1,10 @@
 // 使用实际 Node 入口、SQLite、HTTP 和 WebSocket 验证群聊。先执行 npm run build:server。
 import assert from 'node:assert/strict'
 import { fork, spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -22,11 +23,12 @@ for (const file of ['main.mjs', 'd1.mjs', 'r2.mjs', 'runtime.mjs', 'vars.json', 
   copyFileSync(join('server', file), join(stage, file))
 }
 const key = randomUUID()
+const webhookKey = randomUUID()
 const fixtureSuffix = randomUUID().slice(0, 8)
 const ownerName = `rt_owner_${fixtureSuffix}`
 const projectionGroups = [7, 1]
 const realtimeGroups = projectionGroups.join(',')
-writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nADMIN_USER_IDS=${devUserId(ownerName)}\nCHAT_REALTIME_GROUPS=${realtimeGroups}\nRATE_LIMIT=off\n`, { mode: 0o600 })
+writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nCHAT_BOT_WEBHOOK_KEY=${webhookKey}\nADMIN_USER_IDS=${devUserId(ownerName)}\nCHAT_REALTIME_GROUPS=${realtimeGroups}\nRATE_LIMIT=off\n`, { mode: 0o600 })
 const db = new DatabaseSync(join(root, 'data/db/meme-hall.sqlite'))
 const portProbe = createServer()
 portProbe.listen(0, '127.0.0.1')
@@ -60,8 +62,15 @@ async function login(username, admin = false) {
   assert.equal(r.status, 302, '本地测试账号登录失败')
   return r.headers.getSetCookie().find(c => c.startsWith('sid=')).split(';')[0]
 }
-async function api(cookie, url, method = 'GET', body) {
-  const r = await fetch(origin + url, { method, headers: { cookie, origin, 'content-type': 'application/json' }, body: body && JSON.stringify(body) })
+async function api(cookie, url, method = 'GET', body, headers = {}) {
+  const r = await fetch(origin + url, { method, headers: { cookie, origin, 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) })
+  return { status: r.status, data: await r.json() }
+}
+async function replayMutation(cookie, userId, method, path, body, command) {
+  const url = origin + '/api/chat-rpc/v1?' + new URLSearchParams({ path })
+  const headers = { cookie, origin, 'content-type': 'application/json', 'X-Jinhuan-Chat-User': String(userId), 'X-Jinhuan-Chat-Command': command }
+  const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+  assert.equal(r.headers.get('X-Jinhuan-Chat-Replay'), '1')
   return { status: r.status, data: await r.json() }
 }
 async function connect(cookie, cursor, generation, group = 7) {
@@ -76,13 +85,20 @@ async function connect(cookie, cursor, generation, group = 7) {
   })
   await once(ws, 'open', { signal: AbortSignal.timeout(5000) })
   ws.send(JSON.stringify({ type: 'subscribe', group, cursor, generation }))
-  return { ws, async next(match) {
+  async function next(match) {
     for (let i = 0; i < 200; i++) {
       const index = frames.findIndex(match)
       if (index >= 0) return frames.splice(index, 1)[0]
       await delay(40)
     }
     throw Error('没有收到预期帧，已收到的帧类型 ' + frames.map(x => x.type).join(', '))
+  }
+  let rpcId = 0
+  return { ws, next, async rpc(method, path, body, command) {
+    const id = ++rpcId
+    ws.send(JSON.stringify({ type: 'rpc_request', id, method, path, body, command }))
+    const { receivedAt, id: responseId, ...reply } = await next(f => f.id === id && ['rpc_result', 'rpc_unavailable'].includes(f.type))
+    return reply
   } }
 }
 function devUserId(name) {
@@ -96,6 +112,185 @@ function seedUser(name, { displayName = name, createdAt = 1, groups = [7], avata
   const addMember = db.prepare('INSERT INTO chat_members(group_id,user_id,joined_at) VALUES(?,?,?)')
   for (const group of groups) addMember.run(group, uid, createdAt)
   return uid
+}
+
+async function verifyMessageRpc(sender, receiver, senderStream, receiverStream, writer, reader) {
+  for (const [stream, id] of [[senderStream, writer], [receiverStream, reader]]) {
+    const { version, user_id } = await stream.next(f => f.type === 'rpc_ready')
+    assert.equal(version, 1)
+    assert.equal(user_id, id)
+  }
+
+  const messagesPath = '/chat/groups/7/messages'
+  const historyOverHttp = await api(receiver, '/api' + messagesPath)
+  const historyOverRpc = await receiverStream.rpc('GET', messagesPath)
+  const { now: httpNow, ...httpHistory } = historyOverHttp.data
+  const { now: rpcNow, ...rpcHistory } = historyOverRpc.data
+  assert.ok(Number.isSafeInteger(rpcNow) && rpcNow >= httpNow)
+  assert.deepEqual({ ...historyOverRpc, data: rpcHistory }, { type: 'rpc_result', status: 200, data: httpHistory })
+
+  const request = { body: '通过实时请求发送的消息', command_id: randomUUID() }
+  const sent = await senderStream.rpc('POST', messagesPath, request, request.command_id)
+  assert.equal(sent.status, 200)
+  assert.equal(sent.data.message.command_id, request.command_id)
+  const mid = sent.data.message.id
+  const replay = await api(sender, '/api' + messagesPath, 'POST', request)
+  assert.deepEqual(replay, { status: 200, data: { ...sent.data, dup: true } })
+  assert.deepEqual(await replayMutation(sender, writer, 'POST', messagesPath, request, request.command_id), replay)
+  const differentUser = { body: '换号后禁止跨账号重放的消息', command_id: randomUUID() }
+  const declinedReplay = await replayMutation(receiver, writer, 'POST', messagesPath, differentUser, differentUser.command_id)
+  assert.equal(declinedReplay.status, 401)
+  assert.equal(declinedReplay.data.code, 'chat_rpc_session_changed')
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE group_id=7 AND body=?').get(request.body).n, 1)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE group_id=7 AND body=?').get(differentUser.body).n, 0)
+  await receiverStream.next(f => f.items?.some(m => m.id === mid && m.body === request.body && !m.mine))
+
+  // 如果连接中断前命令还没到服务端，HTTP 保底入口也可以完成首次发送。
+  const fallback = { body: '仅通过保底入口首次到达的消息', command_id: randomUUID() }
+  const fallbackSent = await replayMutation(sender, writer, 'POST', messagesPath, fallback, fallback.command_id)
+  assert.equal(fallbackSent.status, 200)
+  assert.equal(fallbackSent.data.message.body, fallback.body)
+  assert.deepEqual(await senderStream.rpc('POST', messagesPath, fallback, fallback.command_id), {
+    type: 'rpc_result', status: 200, data: { ...fallbackSent.data, dup: true },
+  })
+
+  const messagePath = '/chat/messages/' + mid
+  const rejection = await receiverStream.rpc('POST', messagePath + '/favorite')
+  assert.equal(rejection.status, 400)
+  assert.equal(rejection.data.code, 'chat_rpc_invalid_request')
+  const crossGroup = db.prepare(`INSERT INTO chat_messages(group_id,user_id,body,created_at,updated_at)
+    VALUES(1,?,'其他群的本地消息',unixepoch(),unixepoch()) RETURNING id`).get(reader).id
+  assert.deepEqual(await receiverStream.rpc('GET', `/chat/messages/${crossGroup}/replies`), { type: 'rpc_unavailable' })
+  const otherGroupInThisGroup = `${messagesPath}/${crossGroup}`
+  const otherGroupHttp = await api(receiver, '/api' + otherGroupInThisGroup)
+  assert.equal(otherGroupHttp.status, 404)
+  assert.deepEqual(await receiverStream.rpc('GET', otherGroupInThisGroup), { type: 'rpc_result', ...otherGroupHttp })
+
+  const mutationHttp = (cookie, method, path, body, command) =>
+    api(cookie, '/api' + path, method, body, { 'X-Jinhuan-Chat-Command': command })
+
+  const edit1 = { body: '通过实时请求编辑的消息' }
+  const editId = randomUUID()
+  const deniedEdit = await mutationHttp(receiver, 'PATCH', messagePath, edit1, editId)
+  assert.equal(deniedEdit.status, 403)
+  assert.deepEqual(await receiverStream.rpc('PATCH', messagePath, edit1, editId), { type: 'rpc_result', ...deniedEdit })
+  const firstEdit = await senderStream.rpc('PATCH', messagePath, edit1, editId)
+  assert.equal(firstEdit.status, 200)
+  assert.equal(firstEdit.data.message.body, edit1.body)
+  const edit2 = { body: '通过 HTTP 再次编辑的消息' }
+  const secondEdit = await mutationHttp(sender, 'PATCH', messagePath, edit2, randomUUID())
+  assert.equal(secondEdit.status, 200)
+  assert.equal(secondEdit.data.message.body, edit2.body)
+  // 旧命令重放时返回当前消息，且不能覆盖更新的正文。
+  assert.deepEqual(await replayMutation(sender, writer, 'PATCH', messagePath, edit1, editId), secondEdit)
+  assert.deepEqual(await senderStream.rpc('PATCH', messagePath, edit1, editId), { type: 'rpc_result', ...secondEdit })
+  assert.equal(db.prepare('SELECT body FROM chat_messages WHERE id=?').get(mid).body, edit2.body)
+
+  const reactionsPath = messagePath + '/reactions'
+  const reaction = { emoji: '+1' }
+  const reactionId = randomUUID()
+  const reacted = await receiverStream.rpc('POST', reactionsPath, reaction, reactionId)
+  assert.equal(reacted.status, 200)
+  const reactionRows = db.prepare('SELECT emoji FROM chat_reactions WHERE message_id=? AND user_id=?')
+  assert.deepEqual(await replayMutation(receiver, reader, 'POST', reactionsPath, reaction, reactionId), { status: 200, data: reacted.data })
+  assert.deepEqual(reactionRows.all(mid, reader).map(row => row.emoji), [reaction.emoji])
+  const reactionsHttp = await api(receiver, '/api' + reactionsPath)
+  assert.equal(reactionsHttp.status, 200)
+  assert.deepEqual(reactionsHttp.data.items.map(item => item.emoji), [reaction.emoji])
+  assert.deepEqual(await receiverStream.rpc('GET', reactionsPath), { type: 'rpc_result', ...reactionsHttp })
+  assert.equal((await receiverStream.rpc('POST', reactionsPath, reaction, randomUUID())).status, 200)
+  assert.deepEqual(reactionRows.all(mid, reader), [])
+
+  const boostsPath = messagePath + '/boosts'
+  const boost = { text: '本地助力' }
+  const boostId = randomUUID()
+  const boosted = await receiverStream.rpc('POST', boostsPath, boost, boostId)
+  assert.equal(boosted.status, 200)
+  assert.deepEqual(await mutationHttp(receiver, 'POST', boostsPath, boost, boostId), { status: 200, data: boosted.data })
+  assert.equal(db.prepare('SELECT text FROM chat_boosts WHERE message_id=? AND user_id=?').get(mid, reader).text, boost.text)
+
+  const retractId = randomUUID()
+  assert.deepEqual(await senderStream.rpc('DELETE', messagePath, undefined, retractId),
+    { type: 'rpc_result', status: 200, data: { ok: true } })
+  assert.deepEqual(await replayMutation(sender, writer, 'DELETE', messagePath, undefined, retractId), { status: 200, data: { ok: true } })
+  await receiverStream.next(f => f.changed?.some(m => m.id === mid && m.deleted && !m.body))
+}
+
+async function verifyBotTransports(sender, receiver, senderStream, receiverStream, writer) {
+  // 指令回调只到测试进程的回环 HTTP 入口。
+  let deliveries = 0
+  const callback = createHttpServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    deliveries++
+    callback.emit('delivery', { headers: req.headers, method: req.method, path: req.url, body: Buffer.concat(chunks).toString() })
+    res.writeHead(204).end()
+  })
+  callback.listen(0, '127.0.0.1')
+  await once(callback, 'listening')
+  try {
+    const installation = randomUUID()
+    const version = randomUUID()
+    const token = 'jhb_' + randomBytes(32).toString('hex')
+    const bot = 'bot_' + randomBytes(6).toString('hex')
+    const botId = db.prepare(`INSERT INTO users(username,name,kind,created_at,updated_at)
+      VALUES(?,'本地测试机器人','bot',unixepoch(),unixepoch()) RETURNING id`).get(bot).id
+    db.prepare(`INSERT INTO chat_bot_installations(id,group_id,bot_id,created_by,token_hash,key_version,callback_url,commands,created_at)
+      VALUES(?,7,?,?,?,?,?,'["echo"]',unixepoch())`)
+      .run(installation, botId, writer, createHash('sha256').update(token).digest('hex'), version, `http://127.0.0.1:${callback.address().port}/bot`)
+    const args = '通过实时请求触发'
+    const command = { body: `@${bot} /echo ${args}`, command_id: randomUUID() }
+    const [sent, [delivery]] = await Promise.all([
+      senderStream.rpc('POST', '/chat/groups/7/messages', command, command.command_id),
+      once(callback, 'delivery', { signal: AbortSignal.timeout(6000) }),
+    ])
+    assert.equal(sent.status, 200)
+    const messageId = sent.data.message.id
+    const { event_id: eventId, created_at: createdAt, ...event } = JSON.parse(delivery.body)
+    assert.equal(delivery.method, 'POST')
+    assert.equal(delivery.path, '/bot')
+    assert.match(eventId, /^[\da-f-]{36}$/)
+    assert.ok(Number.isSafeInteger(createdAt) && createdAt > 0)
+    assert.equal(delivery.headers['x-jinhuan-event'], eventId)
+    const secret = createHmac('sha256', webhookKey).update(`jinhuan-chat-bot:${installation}:${version}`).digest('hex')
+    const signature = createHmac('sha256', secret).update(`${delivery.headers['x-jinhuan-timestamp']}.${delivery.body}`).digest('hex')
+    assert.equal(delivery.headers['x-jinhuan-signature'], 'sha256=' + signature)
+    assert.deepEqual(event, {
+      type: 'chat.command', installation_id: installation, group_id: 7, message_id: messageId,
+      bot_username: bot, sender_id: writer, sender_username: 'rt_sender', command: 'echo', args,
+    })
+    const sentAgain = await replayMutation(sender, writer, 'POST', '/chat/groups/7/messages', command, command.command_id)
+    assert.equal(sentAgain.status, 200)
+    assert.equal(sentAgain.data.dup, true)
+    assert.equal(sentAgain.data.message.id, messageId)
+    assert.deepEqual(db.prepare('SELECT id FROM chat_bot_events WHERE installation_id=?').all(installation).map(row => row.id), [eventId])
+
+    const pushPath = `/api/chat-bots/${installation}/messages`
+    const payload = { text: '机器人通过旧 HTTP 接口回复', reply_event_id: eventId }
+    const headers = { authorization: 'Bearer ' + token }
+    const pushed = await api('', pushPath, 'POST', payload, headers)
+    assert.equal(pushed.status, 201)
+    const id = pushed.data.message_id
+    assert.deepEqual(await api('', pushPath, 'POST', payload, headers), {
+      status: 200, data: { message_id: id, group_id: 7, duplicate: true },
+    })
+    const pushedFrame = await receiverStream.next(f => f.items?.some(m => m.id === id))
+    const liveMessage = pushedFrame.items.find(m => m.id === id)
+    assert.equal(liveMessage.body, payload.text)
+    assert.equal(liveMessage.system_kind, 'chat_bot')
+    assert.equal(liveMessage.reply_to?.id, messageId)
+    const history = await api(receiver, path)
+    const liveHistory = await receiverStream.rpc('GET', '/chat/groups/7/messages')
+    assert.equal(history.status, 200)
+    assert.equal(liveHistory.status, 200)
+    const botMessage = history.data.items.find(m => m.id === id)
+    assert.equal(botMessage.body, liveMessage.body)
+    assert.equal(botMessage.user.username, bot)
+    assert.deepEqual(liveHistory.data.items.find(m => m.id === id), botMessage)
+    assert.equal(deliveries, 1)
+  } finally {
+    await new Promise((resolve, reject) => callback.close(error => error ? reject(error) : resolve()))
+  }
 }
 
 function assertMessageView(item, expected, owner, label) {
@@ -390,6 +585,8 @@ try {
   const senderBase = (await api(sender, path)).data
   const own = await connect(sender, senderBase.realtime_cursor, senderBase.realtime_generation)
   await own.next(f => f.type === 'ready')
+  await verifyMessageRpc(sender, receiver, own, restored, writer, reader)
+  await verifyBotTransports(sender, receiver, own, restored, writer)
   const packetId = 'local-packet'
   db.exec('BEGIN')
   const packetMessage = db.prepare(`INSERT INTO chat_messages(group_id,user_id,body,redpack_id,created_at,updated_at)
@@ -444,6 +641,7 @@ try {
   }
   if (process.argv.includes('--browser')) {
     const browserUsers = ['vps_browser_a', 'vps_browser_b'].map(name => seedUser(name))
+    seedUser('vps_browser_rpc')
     const insert = db.prepare('INSERT INTO chat_messages(group_id,user_id,body,created_at,updated_at) VALUES(7,?,?,unixepoch(),unixepoch())')
     db.exec('BEGIN')
     for (let i = 1; i <= 110; i++) insert.run(writer, '浏览器验收历史 ' + i)
@@ -462,7 +660,7 @@ try {
   const restartClose = once(own.ws, 'close')
   await stop()
   assert.equal((await restartClose)[0], 1012, '优雅退出应通知客户端重连')
-  console.log('已验证并发幂等、同文独立发送、实时收取、进程重启补发、编辑撤回、撤权及接收者消息视图。')
+  console.log('已验证并发幂等、同文独立发送、实时收取、进程重启补发、编辑撤回、撤权、接收者消息视图、群聊 RPC 重放及旧 Bot HTTP 和 Webhook。')
 } finally {
   for (const ws of sockets) ws.terminate()
   await stop()

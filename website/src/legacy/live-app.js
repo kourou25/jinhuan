@@ -110,7 +110,7 @@ import { CHAT_HISTORY_FLOOR, assertCurrentAccess, needMember } from '../services
 import { chatActivationRequired } from '../services/chat-realtime-access'
 import { readChatReplyCounts } from '../services/chat-message-hydrate'
 import { readChatPacketProjections } from '../services/chat-packet-projection'
-import { beginChatCommand, chatCommandIds, chatCommandSharedPacket, findChatCommand, finishChatCommand, readChatCommand, readChatHistory, readChatRealtimeMessages } from '../services/chat-realtime-store'
+import { CHAT_PHRASE_LOCK_SQL, assertChatCommandUser, beginChatCommand, chatCommandIds, chatCommandSharedPacket, chatCommandStoreMissing, findChatCommand, findChatMutation, finishChatCommand, readChatCommand, readChatHistory, readChatMutation, readChatRealtimeMessages, writeChatMutation } from '../services/chat-realtime-store'
 import { chatRankView } from '../services/chat-rank'
 import { canDeleteComment, deleteComment } from '../services/comments'
 import { settleContentRewards } from '../services/content-coin-rewards'
@@ -13003,6 +13003,7 @@ async function chatDup(c, gid, uid, body, replyTo, img, retry, joinedAt) {
 	};
 }
 app.post("/api/chat/groups/:id/messages", async (c) => {
+	assertChatCommandUser(c);
 	const { u, g } = await needMember(c, groupId(c));
 	const command = await readChatCommand(c, g.id, CHAT_BODY_MAX, MAX_UPLOAD);
 	if (!command) return createChatMessage(c, u, g, null);
@@ -13017,7 +13018,11 @@ app.post("/api/chat/groups/:id/messages", async (c) => {
 		await assertCurrentAccess(c, u.id, g.id);
 		return sentChatMessage(c, current, id, command, true);
 	};
-	const existing = await replay();
+	const existing = await replay().catch(error => {
+		if (chatCommandStoreMissing(error)) return undefined;
+		throw error;
+	});
+	if (existing === undefined) return createChatMessage(c, u, g, null);
 	if (existing) return existing;
 	try {
 		return await createChatMessage(c, u, g, command);
@@ -13159,8 +13164,9 @@ async function sentChatMessage(c, g, id, command, dup = false) {
 		...command ? { command_id: command.id } : {}
 	}, ...dup ? { dup: true } : {} });
 }
-async function chatMessage(c) {
+async function chatMessage(c, checkCommandUser = false) {
 	const u = needUser(c);
+	if (checkCommandUser) assertChatCommandUser(c, u.id);
 	const id = intIn(c.req.param("id"), 0, Number.MAX_SAFE_INTEGER, 0);
 	const m = await c.env.DB.prepare(`${CHAT_SELECT} WHERE x.id = ?`).bind(id).first();
 	if (!m) fail(404, "消息不存在");
@@ -13172,6 +13178,32 @@ async function chatMessage(c) {
 		m,
 		g
 	};
+}
+async function chatMutationResponse(c, command) {
+	const user = await findSessionUser(c.env.DB, command.sessionId);
+	if (!user || user.id !== command.uid || (command.activationRequired && !user.main_activated_at)) fail(403, "群聊操作权限已变化，请刷新后重试");
+	c.set("user", user);
+	const { u, m, g } = await chatMessage(c);
+	if (m.group_id !== command.groupId) fail(409, "消息状态已变化，请刷新后重试");
+	await assertCurrentAccess(c, u.id, g.id);
+	if (command.kind === "retract") {
+		if (u.id !== m.user_id && !isChatAdmin(u)) fail(403, "没有权限");
+		return c.json({ ok: true });
+	}
+	if (command.kind === "edit") {
+		if (u.id !== m.user_id) fail(403, "只能改自己的消息");
+	} else await needNotLimited(c, u, "react");
+	const [message] = await decorateMsgs(c, [m], { joinedAt: g.joined_at, historyFloor: g.history_floor });
+	const result = await finalizeChatMessageView(c, g.id, {
+		message: command.kind === "reaction" ? message : { ...message, floor: m.seq }
+	});
+	c.set("chatMessageViewFinalized", true);
+	return c.json(result);
+}
+async function chatPacketMutationConflict(c, command, reason) {
+	// 同一请求可能刚编辑出红包或复读口令，提交回执后应回读当前结果。
+	if (command && await findChatMutation(c.env.DB, command)) return chatMutationResponse(c, command);
+	return fail(409, reason);
 }
 function packetSnapshotView(raw) {
 	if (!raw) return null;
@@ -13773,40 +13805,59 @@ app.post("/api/chat/messages/:id/to-post", async (c) => {
 	}
 });
 app.delete("/api/chat/messages/:id", async (c) => {
-	const { u, m } = await chatMessage(c);
-	if (m.deleted) return c.json({ ok: true });
+	const { u, m, g } = await chatMessage(c, true);
+	const command = await readChatMutation(c, u.id, m, "retract");
+	if (command?.replay) return chatMutationResponse(c, command);
+	if (m.deleted && !command) return c.json({ ok: true });
 	if (u.id !== m.user_id && !isChatAdmin(u)) fail(403, "没有权限");
-	if (u.id === m.user_id && m.body && await c.env.DB.prepare(`SELECT 1 FROM chat_messages m WHERE m.id=? AND EXISTS(SELECT 1 FROM chat_redpacks rp JOIN chat_messages rx ON rx.id=rp.message_id WHERE rp.mode='phrase' AND rp.phrase=m.body AND rx.group_id=m.group_id AND rx.id<m.id AND rx.deleted=0)`).bind(m.id).first()) fail(409, "复读红包口令发出后不能撤回");
-	if (m.redpack_id || sharedPacket(m.body) || await c.env.DB.prepare("SELECT 1 FROM chat_redpacks WHERE message_id=?").bind(m.id).first()) fail(409, "红包发出后不能撤回，领取和发放记录将保留");
-	await c.env.DB.batch([
-		c.env.DB.prepare("UPDATE chat_messages SET deleted = 1, body = '', updated_at = ? WHERE id = ?").bind(now(), m.id),
-		c.env.DB.prepare("DELETE FROM chat_reactions WHERE message_id = ?").bind(m.id),
-		c.env.DB.prepare("DELETE FROM chat_boosts WHERE message_id = ?").bind(m.id),
-		c.env.DB.prepare("UPDATE road_items SET source_hidden = 1, updated_at = ? WHERE source_msg_id = ?").bind(now(), m.id),
-		c.env.DB.prepare("UPDATE chat_title_raffles SET status='cancelled' WHERE packet_id=? AND status='open'").bind(m.redpack_id)
-	]);
+	const db = c.env.DB;
+	const t = now();
+	if (m.deleted) {
+		await writeChatMutation(db, g, m, command, t, []);
+		return chatMutationResponse(c, command);
+	}
+	if (u.id === m.user_id && m.body && await db.prepare(`SELECT 1 FROM chat_messages m WHERE m.id=? AND ${CHAT_PHRASE_LOCK_SQL}`).bind(m.id).first()) return chatPacketMutationConflict(c, command, "复读红包口令发出后不能撤回");
+	if (m.redpack_id || sharedPacket(m.body) || await c.env.DB.prepare("SELECT 1 FROM chat_redpacks WHERE message_id=?").bind(m.id).first()) return chatPacketMutationConflict(c, command, "红包发出后不能撤回，领取和发放记录将保留");
+	const writes = [
+		db.prepare("UPDATE chat_messages SET deleted = 1, body = '', updated_at = ? WHERE id = ?").bind(t, m.id),
+		db.prepare("DELETE FROM chat_reactions WHERE message_id = ?").bind(m.id),
+		db.prepare("DELETE FROM chat_boosts WHERE message_id = ?").bind(m.id),
+		db.prepare("UPDATE road_items SET source_hidden = 1, updated_at = ? WHERE source_msg_id = ?").bind(t, m.id),
+		db.prepare("UPDATE chat_title_raffles SET status='cancelled' WHERE packet_id=? AND status='open'").bind(m.redpack_id)
+	];
+	if (command) {
+		if (!await writeChatMutation(db, g, m, command, t, writes)) return chatMutationResponse(c, command);
+	} else await db.batch(writes);
 	const keys = [.../* @__PURE__ */ new Set([...m.image_key ? [m.image_key] : [], ...mediaKeys(msgMedia(m) ?? [])])];
 	if (keys.length) await c.env.BUCKET.delete(keys);
-	return c.json({ ok: true });
+	return command ? chatMutationResponse(c, command) : c.json({ ok: true });
 });
 app.patch("/api/chat/messages/:id", async (c) => {
-	const { u, m } = await chatMessage(c);
+	const { u, m, g } = await chatMessage(c, true);
+	const readBody = async () => String((await jsonBody(c)).body ?? "").replace(/\r/g, "").trim().slice(0, CHAT_BODY_MAX);
+	const command = await readChatMutation(c, u.id, m, "edit", readBody);
+	if (command?.replay) return chatMutationResponse(c, command);
 	if (m.deleted) fail(400, "消息已撤回");
-	if (m.redpack_id || sharedPacket(m.body) || await c.env.DB.prepare("SELECT 1 FROM chat_redpacks WHERE message_id=?").bind(m.id).first()) fail(409, "红包发出后不能编辑或撤回");
+	if (m.redpack_id || sharedPacket(m.body) || await c.env.DB.prepare("SELECT 1 FROM chat_redpacks WHERE message_id=?").bind(m.id).first()) return chatPacketMutationConflict(c, command, "红包发出后不能编辑或撤回");
 	if (u.id !== m.user_id) fail(403, "只能改自己的消息");
-	if (u.id === m.user_id && m.body && await c.env.DB.prepare(`SELECT 1 FROM chat_messages m WHERE m.id=? AND EXISTS(SELECT 1 FROM chat_redpacks rp JOIN chat_messages rx ON rx.id=rp.message_id WHERE rp.mode='phrase' AND rp.phrase=m.body AND rx.group_id=m.group_id AND rx.id<m.id AND rx.deleted=0)`).bind(m.id).first()) fail(409, "复读红包口令发出后不能编辑");
-	let body = String((await jsonBody(c)).body ?? "").replace(/\r/g, "").trim().slice(0, CHAT_BODY_MAX);
+	if (m.body && await c.env.DB.prepare(`SELECT 1 FROM chat_messages m WHERE m.id=? AND ${CHAT_PHRASE_LOCK_SQL}`).bind(m.id).first()) return chatPacketMutationConflict(c, command, "复读红包口令发出后不能编辑");
+	let body = command?.value ?? await readBody();
 	if (!body && !m.image_key) fail(400, "说点什么吧");
 	const t = now();
 	body = (await rewriteOutgoing(c, m.group_id, body)).slice(0, CHAT_BODY_MAX);
 	const mentioned = await mentionTargets(c.env.DB, m.group_id, body);
-	await c.env.DB.batch([
+	const writes = [
 		...isAnonGroup(m.group_id) ? mentionStatements(c.env.DB, m.id, mentioned) : [],
 		c.env.DB.prepare("UPDATE chat_messages SET body = ?, edited_at = ?, updated_at = ? WHERE id = ? AND deleted = 0").bind(body, t, t, m.id),
 		c.env.DB.prepare("DELETE FROM chat_boosts WHERE message_id=? AND ai_status<>''").bind(m.id),
 		...chatRoadStatements(c.env.DB, m.id, body, chatRoadAttachments(m), t),
 		...sharedPacketStatements(c.env.DB, m.id, body, sharedPacket(body))
-	]);
+	];
+	if (command) {
+		await writeChatMutation(c.env.DB, g, m, command, t, writes);
+		return chatMutationResponse(c, command);
+	}
+	await c.env.DB.batch(writes);
 	const [message] = await decorateMsgs(c, [{
 		...m,
 		body,
@@ -13843,38 +13894,59 @@ app.get("/api/chat/messages/:id/reactions", async (c) => {
 	return c.json({ items: isAnonGroup(m.group_id) ? results : results.map(({ user_id, ...r }) => r) });
 });
 app.post("/api/chat/messages/:id/reactions", async (c) => {
-	const { u, m } = await chatMessage(c);
+	const { u, m, g } = await chatMessage(c, true);
+	const readEmoji = async () => String((await jsonBody(c)).emoji ?? "");
+	const command = await readChatMutation(c, u.id, m, "reaction", readEmoji);
+	if (command?.replay) return chatMutationResponse(c, command);
 	if (m.deleted) fail(400, "消息已撤回");
 	await needNotLimited(c, u, "react");
-	const emoji = String((await jsonBody(c)).emoji ?? "");
+	const emoji = command?.value ?? await readEmoji();
 	if (!isReaction(emoji)) fail(400, "不支持这个表情");
 	const db = c.env.DB;
-	if (await db.prepare("SELECT 1 FROM chat_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?").bind(m.id, u.id, emoji).first()) await db.prepare("DELETE FROM chat_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?").bind(m.id, u.id, emoji).run();
-	else {
-		if (((await db.prepare("SELECT COUNT(*) AS n FROM chat_reactions WHERE message_id = ? AND user_id = ?").bind(m.id, u.id).first())?.n ?? 0) >= 5) fail(400, "每条消息最多点 5 个表情");
-		await db.prepare("INSERT INTO chat_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)").bind(m.id, u.id, emoji, now()).run();
+	const t = now();
+	// 紧接删除读取受影响行数，只有原来没有的表情才插入。达到上限时回滚整批。
+	const writes = [
+		db.prepare("DELETE FROM chat_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?").bind(m.id, u.id, emoji),
+		db.prepare(`INSERT INTO chat_reactions (message_id, user_id, emoji, created_at)
+			SELECT ?1, ?2, CASE WHEN (SELECT COUNT(*) FROM chat_reactions WHERE message_id=?1 AND user_id=?2)<5 THEN ?3 END, ?4
+			WHERE changes()=0`).bind(m.id, u.id, emoji, t),
+		db.prepare("UPDATE chat_messages SET updated_at = ? WHERE id = ?").bind(t, m.id)
+	];
+	try {
+		if (command) await writeChatMutation(db, g, m, command, t, writes);
+		else await db.batch(writes);
+	} catch (error) {
+		if (String(error).includes("NOT NULL constraint failed: chat_reactions.emoji")) fail(400, "每条消息最多点 5 个表情");
+		throw error;
 	}
-	await db.prepare("UPDATE chat_messages SET updated_at = ? WHERE id = ?").bind(now(), m.id).run();
+	if (command) return chatMutationResponse(c, command);
 	const [message] = await decorateMsgs(c, [{
 		...m,
-		updated_at: now()
+		updated_at: t
 	}]);
 	return c.json({ message });
 });
 app.post("/api/chat/messages/:id/boosts", async (c) => {
-	const { u, m } = await chatMessage(c);
+	const { u, m, g } = await chatMessage(c, true);
+	const readText = async () => String((await jsonBody(c)).text ?? "").replace(/\s+/g, " ").trim();
+	const command = await readChatMutation(c, u.id, m, "boost", readText);
+	if (command?.replay) return chatMutationResponse(c, command);
 	if (m.deleted) fail(400, "消息已撤回");
 	await needNotLimited(c, u, "react");
-	const text = String((await jsonBody(c)).text ?? "").replace(/\s+/g, " ").trim();
+	const text = command?.value ?? await readText();
+	if ([...text].length > BOOST_MAX) fail(400, `最多 ${BOOST_MAX} 个字`);
 	const db = c.env.DB;
 	const t = now();
-	if (!text) await db.prepare("DELETE FROM chat_boosts WHERE message_id = ? AND user_id = ?").bind(m.id, u.id).run();
-	else {
-		if ([...text].length > BOOST_MAX) fail(400, `最多 ${BOOST_MAX} 个字`);
-		await db.prepare(`INSERT INTO chat_boosts (message_id, user_id, text, created_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (message_id, user_id) DO UPDATE SET text = excluded.text, created_at = excluded.created_at`).bind(m.id, u.id, text, t).run();
+	const change = text ? db.prepare(`INSERT INTO chat_boosts (message_id, user_id, text, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (message_id, user_id) DO UPDATE SET text = excluded.text, created_at = excluded.created_at`).bind(m.id, u.id, text, t)
+		: db.prepare("DELETE FROM chat_boosts WHERE message_id = ? AND user_id = ?").bind(m.id, u.id);
+	const update = db.prepare("UPDATE chat_messages SET updated_at = ? WHERE id = ?").bind(t, m.id);
+	if (command) {
+		await writeChatMutation(db, g, m, command, t, [change, update]);
+		return chatMutationResponse(c, command);
 	}
-	await db.prepare("UPDATE chat_messages SET updated_at = ? WHERE id = ?").bind(t, m.id).run();
+	await change.run();
+	await update.run();
 	const [message] = await decorateMsgs(c, [{
 		...m,
 		updated_at: t

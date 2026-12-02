@@ -30,7 +30,7 @@ def wait_for(page, predicate, description):
 
 
 class Client:
-    def __init__(self, browser, args, username, key, *, group=None):
+    def __init__(self, browser, args, username, key, *, group=None, rpc=False):
         self.origin = args.origin
         self.group = args.group if group is None else group
         self.messages = f"/api/chat/groups/{self.group}/messages"
@@ -38,6 +38,10 @@ class Client:
         self.read_path = f"/api/chat/groups/{self.group}/read"
         self.requests = []
         self.frames = []
+        self.rpc_enabled = rpc
+        self.rpc_requests = {}
+        self.rpc_replies = {}
+        self.drop_rpc_body = None
         self.subscriptions = []
         self.readbacks = []
         self.read_posts = []
@@ -49,6 +53,7 @@ class Client:
         self.repeat_body = None
         self.replayed = False
         self.last_send = 0
+        self.recovery_posts = []
 
         self.context = browser.new_context(
             service_workers="block", viewport={"width": 1360, "height": 900}
@@ -91,6 +96,9 @@ class Client:
         self.requests.append((request.method, target.path, parse_qs(target.query)))
         if request.method == "POST" and target.path == self.read_path:
             self.read_posts.append(request.post_data_json["id"])
+        if request.method == "POST" and target.path == "/api/chat-rpc/v1":
+            self.recovery_posts.append((parse_qs(target.query), request.post_data_json,
+                                        request.headers.get("x-jinhuan-chat-command")))
 
     def track_response(self, response):
         target = urlsplit(response.url)
@@ -105,13 +113,6 @@ class Client:
             return
         self.sockets.append(socket)
 
-        def track_sent(raw):
-            frame = json.loads(raw)
-            if frame.get("type") == "subscribe" and frame.get("group") == self.group:
-                self.subscriptions.append(frame)
-
-        socket.on("framesent", track_sent)
-
     def route_socket(self, route):
         target = urlsplit(route.url)
         if target.path != "/api/chat/ws" or f"http://{target.netloc}" != self.origin:
@@ -122,9 +123,26 @@ class Client:
         self.connections += 1
         connection = self.connections
 
+        def sent(raw):
+            frame = json.loads(raw)
+            if frame.get("type") == "subscribe" and frame.get("group") == self.group:
+                self.subscriptions.append(frame)
+            if frame.get("type") == "rpc_request":
+                self.rpc_requests[(connection, frame["id"])] = frame
+            server.send(raw)
+
         def forward(raw):
             frame = json.loads(raw)
             self.frames.append((connection, frame))
+            if frame.get("type") == "rpc_ready" and not self.rpc_enabled:
+                # 既有用例继续验证旧服务或能力不可用时的 HTTP 契约。
+                return
+            if frame.get("type") == "rpc_result":
+                key = (connection, frame["id"])
+                self.rpc_replies[key] = frame
+                issued = self.rpc_requests.get(key, {})
+                if self.drop_rpc_body and (issued.get("body") or {}).get("body") == self.drop_rpc_body:
+                    return
             if self.held_batches is not None and frame.get("type") == "batch":
                 self.held_batches.append((route, raw))
                 return
@@ -135,6 +153,7 @@ class Client:
                 route.send(raw)
                 self.replayed = True
 
+        route.on_message(sent)
         server.on_message(forward)
 
     def allow_socket(self, allow):
@@ -166,6 +185,15 @@ class Client:
         return [query for method, path, query in self.requests[start:]
                 if method == "GET" and (path == self.messages or path.startswith(self.messages + "/"))
                 and (not incremental or "after" in query)]
+
+    def rpc_result(self, method, path, *, body=None):
+        def find():
+            return next(((request, self.rpc_replies[key]) for key, request in self.rpc_requests.items()
+                         if request["method"] == method and request["path"].split("?", 1)[0] == path
+                         and (body is None or request.get("body", {}).get("body") == body)
+                         and key in self.rpc_replies), None)
+
+        return wait_for(self.page, find, f"未观察到群聊 RPC {method} {path} 的回包")
 
     def send(self, body):
         delay = self.last_send + 1.05 - time.monotonic()
@@ -475,6 +503,74 @@ def check_resume_from_background(sender, receiver, tag):
     print(f"通过后台恢复验收，旧连接未关闭时自动补回 {missed}，新连接继续推送 {resumed}")
 
 
+def check_rpc_browser(sender, browser, args, key, tag):
+    client = Client(browser, args, "vps_browser_rpc", key, rpc=True)
+    try:
+        page = client.page
+        path = f"/chat/groups/{client.group}/messages"
+        assert client.rpc_result("GET", path)[1]["status"] == 200
+        client.wait_socket_ready()
+        assert not client.message_gets(0), "可用的 WebSocket 应处理群聊首屏"
+        client.go_latest()
+
+        arriving = f"浏览器 WS 已读验收 {tag}"
+        incoming = sender.send(arriving)
+        client.wait_frame("batch", mid=incoming)
+        client.row(incoming).scroll_into_view_if_needed()
+        client.see(incoming, arriving)
+        read_key = len(client.read_posts)
+        wait_for(page, lambda: any(
+            request["method"] == "POST" and request["path"] == f"/chat/groups/{client.group}/read"
+            and request["body"]["id"] >= incoming and client.rpc_replies.get(key, {}).get("status") == 200
+            for key, request in client.rpc_requests.items()
+        ), "前台已读游标没有通过 WS 确认")
+        assert len(client.read_posts) == read_key == 0, "前台已读走了 HTTP"
+
+        body = f"浏览器 WS 发送验收 {tag}"
+        client.input.fill(body)
+        page.get_by_role("button", name="发送", exact=True).click()
+        delivery, response = client.rpc_result("POST", path, body=body)
+        assert response["status"] == 200
+        mid = response["data"]["message"]["id"]
+        assert delivery["command"] == delivery["body"]["command_id"]
+        client.row(mid).scroll_into_view_if_needed()
+        client.see(mid, body)
+
+        message_path = f"/chat/messages/{mid}"
+        edited = f"浏览器 WS 编辑验收 {tag}"
+        client.row(mid).locator(".cm-text").click(button="right")
+        page.get_by_role("button", name="编辑", exact=True).click()
+        client.input.fill(edited)
+        client.input.press("Enter")
+        assert client.rpc_result("PATCH", message_path, body=edited)[1]["data"]["message"]["body"] == edited
+        page.get_by_role("button", name="搜索聊天记录", exact=True).click()
+        page.get_by_role("searchbox", name="搜索聊天记录", exact=True).fill(edited)
+        search_path = f"/chat/groups/{client.group}/search"
+        assert any(item["id"] == mid for item in client.rpc_result("GET", search_path)[1]["data"]["items"])
+        assert not any(p in {"/api" + message_path, "/api" + search_path} or
+                       (method == "POST" and p == "/api" + path) for method, p, _ in client.requests)
+        page.get_by_role("button", name="关闭搜索", exact=True).click()
+
+        # 业务已经提交，但故意丢掉发送响应，验证版本化 HTTP 重试沿用原发送编号。
+        retry_body = f"浏览器 WS 丢回包验收 {tag}"
+        client.drop_rpc_body = retry_body
+        page.wait_for_timeout(1100)
+        client.input.fill(retry_body)
+        page.get_by_role("button", name="发送", exact=True).click()
+        original, result = client.rpc_result("POST", path, body=retry_body)
+        replay = wait_for(page, lambda: client.recovery_posts and client.recovery_posts[-1], "丢回包后没有进入版本化 HTTP 重试")
+        assert replay == ({"path": [path]}, original["body"], original["command"])
+        reply_id = result["data"]["message"]["id"]
+        client.row(reply_id).scroll_into_view_if_needed()
+        client.see(reply_id, retry_body)
+        with closing(sqlite3.connect(f"{args.db.resolve().as_uri()}?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT id FROM chat_messages WHERE group_id=? AND body=?", (client.group, retry_body)).fetchall()
+            assert rows == [(reply_id,)], "切换传输后重复写入了群消息"
+    finally:
+        client.context.close()
+    print("通过浏览器 WS 首屏、收发、编辑、搜索、已读与丢回应答后的安全 HTTP 重试")
+
+
 def open_old_overlay(client, before):
     response = client.context.request.get(f"{client.origin}{client.messages}", params={"before": before})
     assert response.ok, f"读取历史验收消息失败，HTTP {response.status}"
@@ -652,10 +748,11 @@ def check_revoked_overlay(receiver, args):
 def check_shadow(sender, receiver, args, tag):
     clients = (sender, receiver)
     with chat_controls(args.db, args.group) as change:
-        connections = [client.connections for client in clients]
+        frames = [len(client.frames) for client in clients]
         change(shadow=True)
-        for client, previous in zip(clients, connections):
-            client.wait_frame("ready", after_connection=previous)
+        for client, previous in zip(clients, frames):
+            client.wait_frame("ready", after_frame=previous)
+            assert client.subscriptions[-1]["mode"] == "shadow"
             client.go_latest()
 
         page = receiver.page
@@ -663,7 +760,7 @@ def check_shadow(sender, receiver, args, tag):
         try:
             body = f"浏览器影子比对验收 {tag}"
             shadow = sender.send(body)
-            receiver.wait_frame("batch", mid=shadow, after_connection=connections[1])
+            receiver.wait_frame("batch", mid=shadow, after_frame=frames[1])
             page.wait_for_function("window.testShadow?.batches > 0")
             expect(receiver.row(shadow)).to_have_count(0)
         finally:
@@ -674,14 +771,15 @@ def check_shadow(sender, receiver, args, tag):
         assert set(stats) == {"batches", "compared", "mismatch"}, "影子诊断输出了计数以外的信息"
         wait_read(receiver, shadow)
 
-        connections = [client.connections for client in clients]
+        frames = [len(client.frames) for client in clients]
         change()
-        for client, previous in zip(clients, connections):
-            client.wait_frame("ready", after_connection=previous)
+        for client, previous in zip(clients, frames):
+            client.wait_frame("ready", after_frame=previous)
+            assert client.subscriptions[-1]["mode"] == "live"
         before_send = [len(client.requests) for client in clients]
         body = f"浏览器切换实时验收 {tag}"
         live = sender.send(body)
-        receiver.wait_frame("batch", mid=live, after_connection=connections[1])
+        receiver.wait_frame("batch", mid=live, after_frame=frames[1])
         receiver.see(live, body)
         page.wait_for_timeout(4200)
         for client, start in zip(clients, before_send):
@@ -885,6 +983,7 @@ def main():
             check_revoked_overlay(receiver, args)
             if args.anon_owner:
                 check_anon_owner(sender_browser, receiver_browser, args, key, tag)
+            check_rpc_browser(sender, sender_browser, args, key, tag)
         finally:
             receiver_browser.close()
             sender_browser.close()

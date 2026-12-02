@@ -59,6 +59,7 @@ import { onRemoval, windowContent, wakeWindowContent, observeResourceDocument } 
 import {focusChatBottom,focusChatMessage,captureChatScroll} from '/chat-scroll-anchor.js?v=472f7fbf'
 import {refreshMessageReference} from '/message-reference.js?v=472f7fbf'
 import {createChatReadQueue,createChatRealtime,createChatShadowSampler,isChatCursor} from '/chat-realtime.js?v=69059860'
+import {chatRpcRoute} from '/chat-rpc-routes.js'
 import { socialCards } from '/social-preview.js?v=472f7fbf'
 import { socialLink,socialLinks,socialMessageText,canSocialPost,isOfficialEmbed } from '/social-links.js?v=472f7fbf'
 import { PERSONAL_TITLES as LEGACY_PERSONAL_TITLES } from '/personal-catalog.js?v=472f7fbf'
@@ -68,6 +69,7 @@ import {OWNER52_ID,OWNER52_TITLE,OWNER52B_ID,OWNER52B_TITLE,owner52Identity,owne
 const PERSONAL_TITLES = { ...LEGACY_PERSONAL_TITLES, ...PERSONAL_V2_TITLES, [OWNER52_ID]:OWNER52_TITLE, [OWNER52B_ID]:OWNER52B_TITLE }
 const isOwner52Suit=id=>id===OWNER52_ID||id===OWNER52B_ID
 const S = { me: null, communityHubSync: false, emojis: [], minPostTL: 1, bgKey: null, modal: null, wall: null, meSt: null, folders: null, viewer: null }
+let chatRealtime
 const main = document.getElementById('main')
 
 // ---------- 基础工具 ----------
@@ -178,35 +180,79 @@ const ICON = {
 }
 const icon = (name, cls = 'i') => h('span', { class: cls, html: ICON[name], 'aria-hidden': 'true' })
 
-async function api(path, opts = {}) {
-  const init = { method: opts.method || 'GET', headers: {}, credentials: 'same-origin' }
-  const messages = init.method === 'GET' && /^\/chat\/groups\/\d+\/messages(?:\?|$)/.test(path)
-  if (messages) init.priority = 'high'
-  if(opts.signal)init.signal=opts.signal
-  if (opts.cache) init.cache = opts.cache
-  if (opts.keepalive) init.keepalive = true
-  if (opts.body instanceof FormData) init.body = opts.body
-  else if (opts.body !== undefined) {
-    init.headers['content-type'] = 'application/json'
-    init.body = JSON.stringify(opts.body)
+function apiResult(status, data, ray) {
+  if (status >= 200 && status < 300) return data
+  const err = new Error(data?.error || `请求失败（${status}）`)
+  err.status = status
+  err.code = data?.code
+  if (typeof data?.github_sync_status === 'string') {
+    err.github_sync_status = data.github_sync_status
+    err.github_issue = data.github_issue
   }
+  if (ray !== undefined) err.ray = ray
+  throw err
+}
+
+async function api(path, opts = {}) {
+  const method = opts.method || 'GET'
+  const userId = S.me?.id
+  const chatRoute = chatRpcRoute(method, path)
+  if (chatRoute && chatRealtime?.isSessionBlocked()) {
+    throw new DOMException('群聊登录状态已变化，请刷新页面', 'AbortError')
+  }
+  const canUseSocket = chatRealtime && userId && !opts.httpOnly && !(opts.body instanceof FormData)
+  const route = canUseSocket ? chatRoute : null
+  let body = opts.body, command
+  if (route?.replay === 'send') {
+    // BOT 空间旧客户端未附发送编号。在首次派发前补齐，HTTP 补拉沿用同一编号。
+    command = body?.command_id ?? chatCommandId()
+    body = { ...body, command_id: command }
+  } else if (route?.replay === 'command') command = chatCommandId()
+
+  const messages = method === 'GET' && /^\/chat\/groups\/\d+\/messages(?:\?|$)/.test(path)
   const releaseImages = messages ? beginChatMessageFetch() : null
   try {
-  const res = await fetch(path.startsWith('/auth/') ? path : '/api' + path, init)
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    const err = new Error(data.error || `请求失败（${res.status}）`)
-    err.status = res.status
-    err.code = data.code
-    if (typeof data.github_sync_status === 'string') {
-      err.github_sync_status = data.github_sync_status
-      err.github_issue = data.github_issue
+    let replay = false
+    if (route) {
+      let result
+      try {
+        result = await chatRealtime.request({ method, path, body, command, signal: opts.signal })
+      } catch (error) {
+        if (!error.chatRpcFallback) throw error
+        opts.signal?.throwIfAborted()
+        if (S.me?.id !== userId || chatRealtime.isSessionBlocked()) {
+          throw new DOMException('群聊登录状态已变化，请刷新页面', 'AbortError')
+        }
+        replay = !!(command && error.chatRpcDispatched)
+      }
+      if (result) return apiResult(result.status, result.data)
     }
-    if(path==='/uploads')err.ray=res.headers.get('cf-ray')||''
-    throw err
+    const init = { method, headers: {}, credentials: 'same-origin' }
+    if (messages) init.priority = 'high'
+    if (opts.signal) init.signal = opts.signal
+    if (opts.cache) init.cache = opts.cache
+    if (opts.keepalive) init.keepalive = true
+    if (command) {
+      init.headers['x-jinhuan-chat-command'] = command
+      init.headers['x-jinhuan-chat-user'] = String(userId)
+    }
+    if (body instanceof FormData) init.body = body
+    else if (body !== undefined) {
+      init.headers['content-type'] = 'application/json'
+      init.body = JSON.stringify(body)
+    }
+    // 已发出但没收到回执时，用带版本的入口重试。旧实例不会把它当作一次新的写入。
+    const url = replay ? '/api/chat-rpc/v1?' + new URLSearchParams({ path })
+      : path.startsWith('/auth/') ? path : '/api' + path
+    const res = await fetch(url, init)
+    const data = await res.json().catch(() => ({}))
+    if (replay && res.headers.get('x-jinhuan-chat-replay') !== '1') {
+      throw new Error('操作结果还未确认，请刷新群聊确认')
+    }
+    return apiResult(res.status, data, path === '/uploads' ? res.headers.get('cf-ray') || '' : undefined)
+  } finally {
+    releaseImages?.()
   }
-  return data
-  } finally { releaseImages?.() }
 }
 
 let toastTimer
@@ -7625,14 +7671,14 @@ bindMsgTools(document)
 // ---------- 群聊 ----------
 // 群消息优先使用实时推送，断开时每 3 秒轮询；群列表及未读数每 30 秒刷新。
 const CHAT = { groups: [], dmUnread: 0, canManage: false, loaded: false, subs: new Set(), panes: new Set(), at: 0 }
-const chatRealtime = createChatRealtime(() => S.me?.id, (group, ids, generation, signal) => {
+chatRealtime = createChatRealtime(() => S.me?.id, (group, ids, generation, signal) => {
   const query = new URLSearchParams({ ids: ids.join(','), generation })
   return api(`/chat/groups/${group}/realtime-messages?${query}`, { signal, cache: 'no-store' })
 })
 const chatReads = createChatReadQueue({
   getUser: () => S.me?.id,
-  send: (id, upto, { userId, keepalive }) => api(`/chat/groups/${id}/read`, {
-    method: 'POST', body: { id: upto, reader_id: userId }, keepalive, signal: AbortSignal.timeout?.(12000),
+  send: (id, upto, { userId, keepalive, departing }) => api(`/chat/groups/${id}/read`, {
+    method: 'POST', body: { id: upto, reader_id: userId }, keepalive, httpOnly: departing, signal: AbortSignal.timeout?.(12000),
   }),
   onConfirmed: confirmChatRead,
 })
@@ -7758,7 +7804,7 @@ async function loadChatPoll(path, generation) {
   let pending = chatPollRequests.get(key)
   if (!pending) {
     // 仅共享账号、权限代次及完整游标相同的进行中轮询，结束后立即清理。
-    pending = api(path, { signal: AbortSignal.timeout?.(12000) }).finally(() => {
+    pending = api(path, { httpOnly: true, signal: AbortSignal.timeout?.(12000) }).finally(() => {
       if (chatPollRequests.get(key) === pending) chatPollRequests.delete(key)
     })
     chatPollRequests.set(key, pending)
@@ -14895,6 +14941,7 @@ async function bootApplication() {
     const me = await api('/me',{signal:AbortSignal.timeout(12000)})
     if(me.main_activation_required){location.replace('/activate');return}
     S.me = me.user
+    chatRealtime.syncUser()
     S.communityHubSync = me.community_hub_sync === true
     // 注册不满 30 天：只显示图廊、群聊、鱼鱼谷（服务端同样限制）
     document.documentElement.toggleAttribute('data-newbie', !!me.newbie)

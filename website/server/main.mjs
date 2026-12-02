@@ -48,12 +48,14 @@ const env = {
 }
 
 const app = await import(pathToApp())
-const { default: worker, createChatRealtime, attachChatRealtime } = app
+const { default: worker, createChatRealtime, attachChatRealtime, CHAT_RPC_REPLAY_ENDPOINT, createChatRpcReplay } = app
 function pathToApp() { return new URL('./dist/app.mjs', import.meta.url).href }
+const dispatchWorker = (request, bindings, context) => worker.fetch(request, bindings, context)
 
 const realtime = createChatRealtime(process.env.CHAT_REALTIME_GROUPS ?? secrets.CHAT_REALTIME_GROUPS,
   () => new D1Database(db.file, { readonly: true }))
 if (realtime.groups.size) env.CHAT_REALTIME = realtime
+const replayChatRpc = createChatRpcReplay(env, app, dispatchWorker)
 
 // ---------- 后台任务（ctx.waitUntil） ----------
 const pending = new Set()
@@ -79,7 +81,11 @@ function requestFromNode(req) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const response = await worker.fetch(requestFromNode(req), env, ctx())
+    const request = requestFromNode(req)
+    const context = ctx()
+    const response = new URL(request.url).pathname === CHAT_RPC_REPLAY_ENDPOINT
+      ? await replayChatRpc(request, context)
+      : await dispatchWorker(request, env, context)
     const out = {}
     // content-length 不透传：中间件改写响应体后旧长度可能还留在头里（Hono 会抄回旧头），交给 Node 自己分块
     for (const [k, v] of response.headers) if (k !== 'set-cookie' && k !== 'content-length') out[k] = v
@@ -94,7 +100,7 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ error: '服务器开小差了' }))
   }
 })
-const stopRealtime = env.CHAT_REALTIME ? attachChatRealtime(server, env, app, ctx, requestFromNode) : undefined
+const stopRealtime = env.CHAT_REALTIME ? attachChatRealtime(server, env, app, ctx, requestFromNode, dispatchWorker) : undefined
 server.keepAliveTimeout = 65000
 server.listen(PORT, HOST, () => console.info(`meme-hall listening on ${HOST}:${PORT}`))
 

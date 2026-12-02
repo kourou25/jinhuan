@@ -131,11 +131,27 @@ test('退出补交超过两个在途请求的最新游标，并合并重复退�
   const second = f.reads.flush(7, { departing: true })
   assert.deepEqual(f.targets(), [100, 101, 102])
   assert.ok(f.requests.every(request => request.keepalive))
+  assert.deepEqual(f.requests.map(request => request.departing), [false, false, true])
   f.requests[2].resolve()
   f.requests[1].reject(denied(403))
   f.requests[0].resolve()
   await Promise.all([first, second])
   assert.deepEqual(f.confirmed, [[7, 102, -42]])
+})
+
+test('离页补交与正常在途提交游标相同时仍会发出，并合并重复退出信号', async (t) => {
+  const f = fixture(t)
+  f.reads.queue(7, 100)
+  f.advance(800)
+  assert.deepEqual(f.targets(), [100])
+  const first = f.reads.flush(7, { departing: true })
+  const second = f.reads.flush(undefined, { departing: true })
+  assert.deepEqual(f.targets(), [100, 100])
+  assert.deepEqual(f.requests.map(({ departing, keepalive }) => [departing, keepalive]), [[false, true], [true, true]])
+  f.requests[1].resolve()
+  f.requests[0].resolve()
+  await Promise.all([first, second])
+  assert.deepEqual(f.confirmed, [[7, 100, -42]])
 })
 
 test('切换负数账号或重置群后忽略旧请求回包，并取消旧账号已排定的请求', async (t) => {

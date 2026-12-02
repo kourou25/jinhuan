@@ -98,14 +98,14 @@ export function createChatReadQueue({ getUser, send, onConfirmed, delay = 800, r
     schedule(group)
   }
 
-  function submit(group) {
+  function submit(group, departing = false) {
     if (group.blocked || group.pending <= group.confirmed) return
     clearTimeout(group.timer)
     group.timer = null
-    const flight = { upto: group.pending, order: ++group.order }
+    const flight = { upto: group.pending, order: ++group.order, departing }
     group.flights.add(flight)
     let request
-    try { request = send(group.id, flight.upto, { userId: group.userId, keepalive: true }) }
+    try { request = send(group.id, flight.upto, { userId: group.userId, keepalive: true, departing }) }
     catch (error) { request = Promise.reject(error) }
     flight.promise = Promise.resolve(request).then(
       () => finish(group, flight, true), error => finish(group, flight, false, error),
@@ -145,9 +145,9 @@ export function createChatReadQueue({ getUser, send, onConfirmed, delay = 800, r
       const waits = []
       for (const group of groups.values()) {
         if (id !== undefined && group.id !== id) continue
-        // 页面退出时必须发出最新游标。重复退出事件共用已发出的请求。
-        const covered = [...group.flights].some(flight => flight.upto >= group.pending)
-        if (!covered && (departing || group.flights.size < 2)) submit(group)
+        // 离页时用 HTTP 补交最新游标。只有已发出的离页请求可供重复退出事件共用。
+        const covered = [...group.flights].some(flight => flight.upto >= group.pending && (!departing || flight.departing))
+        if (!covered && (departing || group.flights.size < 2)) submit(group, departing)
         waits.push(...[...group.flights].map(flight => flight.promise))
       }
       return Promise.all(waits)
@@ -163,10 +163,116 @@ export function createChatReadQueue({ getUser, send, onConfirmed, delay = 800, r
 const MAX_PENDING_FRAMES = 32
 // 服务端单页最多读取 32 个事件。
 const MAX_NOTIFY_IDS = 32
+const MAX_PENDING_RPCS = 8
+const RPC_READY_TIMEOUT = 1000
+const RPC_RESULT_TIMEOUT = 4000
+const RPC_IDLE_TIMEOUT = 30000
+const RPC_MAX_REQUEST_BYTES = 32 * 1024
+const RPC_MAX_PATH_BYTES = 4096
+const rpcEncoder = new TextEncoder()
+
+const rpcFallback = (dispatched = false) => Object.assign(new Error('群聊实时请求不可用'), {
+  chatRpcFallback: true, chatRpcDispatched: dispatched,
+})
+const rpcAbort = () => new DOMException('群聊实时请求已取消', 'AbortError')
 
 export function createChatRealtime(getUser, loadMessages) {
   const groups = new Map()
-  let socket, user, retryTimer, openTimer, attempts = 0, subscription = 0, paused = false
+  const rpcs = new Map()
+  let socket, user, retryTimer, openTimer, attempts = 0, subscription = 0, paused = false, sessionBlocked = false
+  let rpcSupported = null, rpcReadyTimer, idleTimer, rpcUsed = false, rpcId = 0
+
+  function closeWhenIdle() {
+    if (socket && !groups.size && !rpcs.size && !idleTimer) {
+      idleTimer = setTimeout(() => {
+        idleTimer = null
+        if (!groups.size && !rpcs.size) close()
+      }, RPC_IDLE_TIMEOUT)
+    }
+  }
+
+  function finishRpc(rpc, error, result) {
+    if (!rpcs.delete(rpc.frame.id)) return
+    clearTimeout(rpc.timer)
+    rpc.signal?.removeEventListener('abort', rpc.abort)
+    if (error) rpc.reject(error)
+    else rpc.resolve(result)
+    closeWhenIdle()
+  }
+
+  function expireRpc(rpc) {
+    if (user !== getUser()) syncUser()
+    else finishRpc(rpc, rpcFallback(rpc.sent))
+  }
+
+  function dispatchRpc(rpc) {
+    clearTimeout(rpc.timer)
+    if (!send(rpc.frame, rpc.payload)) return
+    rpc.sent = true
+    rpc.timer = setTimeout(() => expireRpc(rpc), RPC_RESULT_TIMEOUT)
+  }
+
+  function setRpcSupport(supported) {
+    if (rpcSupported !== null) return
+    clearTimeout(rpcReadyTimer)
+    rpcSupported = supported
+    for (const rpc of rpcs.values()) {
+      if (supported) dispatchRpc(rpc)
+      else finishRpc(rpc, rpcFallback())
+    }
+  }
+
+  function receiveRpc(frame) {
+    if (frame.type === 'rpc_ready') {
+      if (frame.version === 1 && (!Number.isSafeInteger(frame.user_id) || frame.user_id !== user)) blockSession()
+      else setRpcSupport(frame.version === 1)
+      return
+    }
+    if (frame.type === 'rpc_result' && frame.status === 401 && frame.data?.code === 'chat_rpc_session_changed') {
+      blockSession()
+      return
+    }
+    const rpc = rpcs.get(frame.id)
+    if (!rpc?.sent) return
+    if (frame.type === 'rpc_unavailable') finishRpc(rpc, rpcFallback())
+    else if (rpc.frame.method === 'GET' && (
+      (frame.status === 413 && frame.data?.code === 'chat_rpc_response_too_large') ||
+      (frame.status === 409 && frame.data?.code === 'chat_rpc_group_list_changed')
+    )) {
+      finishRpc(rpc, rpcFallback(true))
+    } else if (Number.isInteger(frame.status) && frame.status >= 200 && frame.status <= 599 && Object.hasOwn(frame, 'data')) {
+      if (frame.status === 502 && frame.data?.code === 'chat_rpc_result_unavailable') finishRpc(rpc, rpcFallback(true))
+      else finishRpc(rpc, null, { status: frame.status, data: frame.data })
+    }
+  }
+
+  function request({ method, path, body, command, signal }) {
+    if (isSessionBlocked() || signal?.aborted) return Promise.reject(rpcAbort())
+    if (!user || paused || retryTimer || navigator.onLine === false || typeof WebSocket !== 'function' ||
+      rpcSupported === false || rpcs.size >= MAX_PENDING_RPCS) return Promise.reject(rpcFallback())
+    const frame = { type: 'rpc_request', id: ++rpcId, method, path, body, command }
+    let payload
+    try { payload = JSON.stringify(frame) }
+    catch (error) { return Promise.reject(error) }
+    if (rpcEncoder.encode(path).length > RPC_MAX_PATH_BYTES || rpcEncoder.encode(payload).length > RPC_MAX_REQUEST_BYTES) {
+      return Promise.reject(rpcFallback())
+    }
+
+    clearTimeout(idleTimer)
+    idleTimer = null
+    rpcUsed = true
+    return new Promise((resolve, reject) => {
+      const rpc = { frame, payload, signal, resolve, reject, abort: () => finishRpc(rpc, rpcAbort()) }
+      rpcs.set(frame.id, rpc)
+      signal?.addEventListener('abort', rpc.abort, { once: true })
+      if (rpcSupported) dispatchRpc(rpc)
+      else {
+        // 建连和等待能力声明均计入请求的握手时限，发出后再单独等待业务结果。
+        rpc.timer = setTimeout(() => expireRpc(rpc), RPC_READY_TIMEOUT)
+        connect()
+      }
+    })
+  }
 
   function cancelFrames(group) {
     const pending = group.pending
@@ -182,6 +288,11 @@ export function createChatRealtime(getUser, loadMessages) {
     const old = socket
     socket = null
     clearTimeout(openTimer)
+    clearTimeout(rpcReadyTimer)
+    clearTimeout(idleTimer)
+    idleTimer = null
+    rpcSupported = null
+    rpcUsed = false
     old?.close()
     for (const group of groups.values()) {
       clearTimeout(group.timer)
@@ -189,6 +300,17 @@ export function createChatRealtime(getUser, loadMessages) {
       group.subscription = 0
       group.ready = false
     }
+    const sameUser = !sessionBlocked && user === getUser()
+    for (const rpc of rpcs.values()) finishRpc(rpc, sameUser ? rpcFallback(rpc.sent) : rpcAbort())
+  }
+
+  function blockSession() {
+    // 握手账号不符时静默关闭，避免旧面板收到轮询回落通知。
+    sessionBlocked = true
+    close()
+    groups.clear()
+    clearTimeout(retryTimer)
+    retryTimer = null
   }
 
   function remove(group, notify) {
@@ -199,7 +321,8 @@ export function createChatRealtime(getUser, loadMessages) {
       send({ type: 'unsubscribe', group: group.id, subscription: group.subscription })
     }
     if (!groups.size) {
-      close()
+      if (rpcUsed) closeWhenIdle()
+      else close()
       clearTimeout(retryTimer)
       retryTimer = null
       attempts = 0
@@ -214,23 +337,25 @@ export function createChatRealtime(getUser, loadMessages) {
   }
 
   function retry() {
-    if (!groups.size || paused || navigator.onLine === false || retryTimer) return
+    if (!groups.size || socket || paused || navigator.onLine === false || retryTimer) return
     const delay = Math.min(30000, 1000 * 2 ** attempts) * (0.8 + Math.random() * 0.2)
     attempts++
     retryTimer = setTimeout(() => { retryTimer = null; connect() }, delay)
   }
 
   function disconnected(retryConnection = true) {
+    if (user !== getUser()) { syncUser(); return }
+    if (sessionBlocked) return
     close()
+    if (retryConnection) retry()
     for (const group of groups.values()) {
       for (const { listener } of group.members) listener.fallback?.()
     }
-    if (retryConnection) retry()
   }
 
-  function send(frame) {
-    try { socket.send(JSON.stringify(frame)) }
-    catch { disconnected() }
+  function send(frame, payload = JSON.stringify(frame)) {
+    try { socket.send(payload); return true }
+    catch { disconnected(); return false }
   }
 
   function waitForProgress(group) {
@@ -294,7 +419,7 @@ export function createChatRealtime(getUser, loadMessages) {
     const current = () => group.pending === pending && currentFrame(group, frame)
     pending.timer = setTimeout(() => {
       if (!current()) return
-      if (user !== getUser()) clear()
+      if (user !== getUser()) syncUser()
       else remove(group, 'fallback')
     }, 10000)
     let data
@@ -302,7 +427,7 @@ export function createChatRealtime(getUser, loadMessages) {
       data = await loadMessages(group.id, ids, group.generation, controller.signal)
     } catch (error) {
       if (!current()) return
-      if (user !== getUser()) { clear(); return }
+      if (user !== getUser()) { syncUser(); return }
       const status = error?.status
       if (status === 401 || status === 403) remove(group, 'revoked')
       else if (status === 400 || status === 409 || error?.code === 'chat_realtime_message_unavailable') remove(group, 'reset')
@@ -310,7 +435,7 @@ export function createChatRealtime(getUser, loadMessages) {
       return
     }
     if (!current()) return
-    if (user !== getUser()) { clear(); return }
+    if (user !== getUser()) { syncUser(); return }
     const items = data?.items
     const expected = new Set(ids)
     if (!Array.isArray(items) || items.length !== expected.size ||
@@ -335,6 +460,10 @@ export function createChatRealtime(getUser, loadMessages) {
   function receive(event) {
     let frame
     try { frame = JSON.parse(event.data) } catch { return }
+    if (frame?.type === 'rpc_ready' || frame?.type === 'rpc_result' || frame?.type === 'rpc_unavailable') {
+      receiveRpc(frame)
+      return
+    }
     const group = groups.get(frame?.group)
     if (!group || !currentFrame(group, frame)) return
     if (frame.type === 'reset' || frame.type === 'disabled' || frame.type === 'revoked') {
@@ -360,16 +489,22 @@ export function createChatRealtime(getUser, loadMessages) {
   }
 
   function connect() {
-    if (!groups.size || socket || retryTimer || paused || navigator.onLine === false || typeof WebSocket !== 'function') return
+    syncUser()
+    if ((!groups.size && !rpcs.size) || socket || retryTimer || paused || sessionBlocked || navigator.onLine === false || typeof WebSocket !== 'function') return
     const url = new URL('/api/chat/ws', location.href)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
     let connection
-    try { connection = new WebSocket(url) } catch { retry(); return }
+    try { connection = new WebSocket(url) } catch { close(); retry(); return }
     socket = connection
     openTimer = setTimeout(disconnected, 10000)
     connection.addEventListener('open', () => {
       if (socket !== connection) return
+      if (user !== getUser()) { syncUser(); return }
       clearTimeout(openTimer)
+      rpcReadyTimer = setTimeout(() => {
+        if (user !== getUser()) syncUser()
+        else setRpcSupport(false)
+      }, RPC_READY_TIMEOUT)
       for (const group of groups.values()) {
         if (socket !== connection) break
         subscribe(group)
@@ -377,24 +512,34 @@ export function createChatRealtime(getUser, loadMessages) {
     })
     connection.addEventListener('message', (event) => {
       if (socket !== connection) return
-      if (user !== getUser()) { clear(); return }
+      if (user !== getUser()) { syncUser(); return }
       receive(event)
     })
     connection.addEventListener('close', () => { if (socket === connection) disconnected() })
   }
 
-  function clear() {
+  function syncUser() {
+    const current = getUser()
+    if (user === current) return
     close()
     groups.clear()
     clearTimeout(retryTimer)
     retryTimer = null
     attempts = 0
+    user = current
+    sessionBlocked = false
+  }
+
+  function isSessionBlocked() {
+    syncUser()
+    return sessionBlocked
   }
 
   function watch(id, cursor, mode, generation, listener) {
     if (typeof WebSocket !== 'function' || !isChatCursor(cursor)) return
-    if (user !== getUser()) { clear(); user = getUser() }
-    if (!user) return
+    if (isSessionBlocked() || !user) return
+    clearTimeout(idleTimer)
+    idleTimer = null
     let group = groups.get(id)
     if (group && (group.mode !== mode || group.generation !== generation)) {
       remove(group, 'reset')
@@ -422,8 +567,12 @@ export function createChatRealtime(getUser, loadMessages) {
 
   return {
     watch,
+    request,
+    syncUser,
+    isSessionBlocked,
     pause() { paused = true; disconnected() },
     resume({ reconnect = false } = {}) {
+      syncUser()
       // 回到前台后重订阅。旧连接即使仍显示在线，也先让面板恢复 HTTP 补拉。
       if (reconnect && socket && socket.readyState !== WebSocket.CONNECTING) disconnected(false)
       paused = false
