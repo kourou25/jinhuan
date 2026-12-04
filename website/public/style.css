@@ -1495,23 +1495,23 @@ span.img-broken:hover { color: var(--text-2); }
           mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
 .site-notice .notice.daily .notice-body { background: var(--gold-soft); }
-.nt-size { display: block; visibility: hidden; animation: none; }
+.nt-size { display: block; visibility: hidden; }
 .nt-track { position: absolute; top: 6px; left: 0; display: flex; width: max-content; animation: nt-roll var(--dur, 16s) linear infinite; }
-.notice-body:hover .nt-track, .notice-body:focus-within .nt-track { animation-play-state: paused; }
+.notice-body:hover .nt-track, .notice-body:focus-within .nt-track,
+html[data-page-hidden="true"] .nt-track { animation-play-state: paused; }
 .nt-text {
   flex: none; padding: 0 2.5em 0 1em; white-space: nowrap; font-weight: 800; line-height: 1.6;
-  background: linear-gradient(90deg, #ff4d6d, #ff9f1c, #2ec4b6, #3a86ff, #8338ec, #ff4d6d) 0 0 / 200% 100%;
+  background: linear-gradient(90deg, #ff4d6d, #ff9f1c, #2ec4b6, #3a86ff, #8338ec, #ff4d6d);
   -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
-  animation: nt-hue 4s linear infinite;
 }
 .nt-text a { color: inherit; -webkit-text-fill-color: transparent; text-decoration: underline; text-decoration-color: #3a86ff; }
 @keyframes nt-roll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-@keyframes nt-hue { to { background-position: 200% 0; } }
 @media (prefers-reduced-motion: reduce) {
+  .site-notice .notice-body { -webkit-mask-image: none; mask-image: none; }
   .nt-size { display: none; }
-  .nt-track { position: static; animation: none; width: auto; }
-  .nt-text { animation: none; white-space: normal; }
-  .nt-text[aria-hidden] { display: none; }
+  .nt-track { position: static; display: block; animation: none; width: auto; }
+  .nt-track .nt-text { display: block; white-space: normal; overflow-wrap: anywhere; }
+  .nt-track .nt-text[aria-hidden] { display: none; }
 }
 html[data-skin] .site-notice { display: none; }
 .notice-admin { max-width: 620px; width: 100%; }
@@ -1683,15 +1683,15 @@ html[data-skin] .site-notice { display: none; }
   80% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -60%) scale(.96); }
 }
-.nh-ring { position: fixed; z-index: 120; border-radius: 12px; pointer-events: none; box-shadow: 0 0 0 3px var(--primary), 0 0 0 9999px rgba(0, 0, 0, .35); animation: nh-pulse 1.4s ease-in-out infinite; }
-@keyframes nh-pulse { 50% { box-shadow: 0 0 0 6px var(--primary), 0 0 0 9999px rgba(0, 0, 0, .35); } }
+.nh-ring { position: fixed; z-index: 120; border-radius: 12px; pointer-events: none; box-shadow: 0 0 0 3px var(--primary), 0 0 0 9999px rgba(0, 0, 0, .35); }
 .nh-tip { position: fixed; z-index: 121; width: 280px; padding: 14px 14px 12px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 10px; align-items: flex-end; animation: nh-in .3s ease-out; }
 .nh-tip p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-2); align-self: stretch; }
 .nh-tip p strong { color: var(--text); font-size: 14.5px; }
-.nh-arrow { position: absolute; top: -30px; left: calc(var(--ax) - 12px); font-size: 26px; line-height: 1; color: var(--primary); text-shadow: 0 1px 3px rgba(0, 0, 0, .3); animation: nh-bob .9s ease-in-out infinite; }
+.nh-arrow { position: absolute; top: -30px; left: calc(var(--ax) - 12px); font-size: 26px; line-height: 1; color: var(--primary); text-shadow: 0 1px 3px rgba(0, 0, 0, .3); animation: nh-bob .9s ease-in-out; }
 @keyframes nh-bob { 50% { transform: translateY(-6px); } }
 @keyframes nh-in { from { opacity: 0; transform: translateY(8px); } }
-@media (prefers-reduced-motion: reduce) { .nh-ring, .nh-arrow { animation: none; } }
+html[data-page-hidden="true"] :is(.nh-tip, .nh-arrow) { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .nh-tip, .nh-arrow { animation: none; } }
 
 /* ---------- 装扮编辑 ---------- */
 .deco-preview { display: flex; flex-direction: column; gap: 10px; padding: 12px; margin-bottom: 12px; border-radius: var(--r-sm); background: var(--surface-2); }

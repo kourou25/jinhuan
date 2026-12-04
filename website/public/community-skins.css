@@ -22,3 +22,24 @@
 
 /* 社区装扮的 ::before / ::after 只是装饰：不接收点击，否则会盖住气泡里的链接（例如「古神银趴」单行消息里的链接点不了）。社区 CSS 校验禁止作者自己写 pointer-events，所以由站点统一兜底 */
 .cskin-bubble::before,.cskin-bubble::after,.cskin-reply::before,.cskin-reply::after,.cskin-title::before,.cskin-title::after,.cskin-badge::before,.cskin-badge::after,.cskin-frame::before,.cskin-frame::after{pointer-events:none!important}
+
+/* 发布样式会晚于主站样式加载，也允许使用 !important。层中的 !important 优先，工坊预览文档使用自己的样式表。 */
+@layer community-skin-motion {
+  :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame),
+  :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame)::before,
+  :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame)::after {
+    animation-iteration-count: 1 !important;
+  }
+  html:is([data-page-hidden="true"], [data-bubble-motion="pause"]) :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame),
+  html:is([data-page-hidden="true"], [data-bubble-motion="pause"]) :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame)::before,
+  html:is([data-page-hidden="true"], [data-bubble-motion="pause"]) :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame)::after {
+    animation-play-state: paused !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame),
+    :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame)::before,
+    :is(.cskin-bubble, .cskin-reply, .cskin-title, .cskin-badge, .cskin-frame)::after {
+      animation-name: none !important;
+    }
+  }
+}

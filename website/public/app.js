@@ -52,7 +52,7 @@ import {parseNovelExcerpt,novelExcerptCard} from '/novel-excerpt.js?v=472f7fbf'
 import {parseDrawCard,drawChatCard} from '/draw-card-embed.js?v=20261203'
 import {shiguangNameplate,shiguangSticker,animateShiguangMessage} from '/shiguang-host.js?v=472f7fbf'
 import {createSkinStatusAlerts} from '/skin-status-alerts.js?v=472f7fbf'
-import {communityClass,communityName,communityEntries,loadCommunitySkins} from '/community-skins.js?v=20261126'
+import {communityClass,communityName,communityEntries,loadCommunitySkins,observeCommunitySkinDocument} from '/community-skins.js?v=20261126'
 import {COMMUNITY_REPO,communityHref,feedbackWork,issueNumber,publicIssueFields,createFeedbackGithub} from '/community-feedback.js?v=20261126'
 import {mountWallet} from '/me-wallet.js?v=472f7fbf';
 import '/farm-transition.js?v=472f7fbf';
@@ -82,6 +82,7 @@ import {mediaUrl,deferChatImage,beginChatMessageFetch} from '/chat-media-load.js
 import {OWNER52_ID,OWNER52_TITLE,OWNER52B_ID,OWNER52B_TITLE,owner52Identity,owner52Badge} from '/owner52.js?v=472f7fbf'
 const PERSONAL_TITLES = { ...LEGACY_PERSONAL_TITLES, ...PERSONAL_V2_TITLES, [OWNER52_ID]:OWNER52_TITLE, [OWNER52B_ID]:OWNER52B_TITLE }
 const isOwner52Suit=id=>id===OWNER52_ID||id===OWNER52B_ID
+const copyableStyleSelector = 'link[rel="stylesheet"]:not([data-community-css]), style:not(#community-skins-style)'
 const S = { me: null, communityHubSync: false, emojis: [], minPostTL: 1, bgKey: null, modal: null, wall: null, meSt: null, folders: null, viewer: null }
 let chatRealtime
 const main = document.getElementById('main')
@@ -1809,7 +1810,7 @@ function autoScroll(el) {
 
 // 用户名片：点回应里的头像弹出
 const USERS = new Map()
-// 名字样式：管理员 / 被授予炫彩名的（TL3 以上默认有，管理员可以单独开关）走流动渐变
+// 管理员和获授炫彩名的用户使用静态渐变（TL3 以上默认开启，管理员可以单独开关）。
 const nameCls = (u, base = '') => (base + (decoHidden(u, 'fancy') ? '' : u?.is_admin ? ' admin-name fancy-name' : u?.fancy ? ' fancy-name' : '')).trim()
 // ---------- 装扮：称号 / 炫彩名配色 / 消息气泡 ----------
 // deco = { t 称号字, c 字色, c2 底色, bc 边框色, f 字体, sh 形状, fill 填充, fx 动效, fc 炫彩名配色[], bb 气泡, sc 生效范围 all|chat|post }
@@ -2005,7 +2006,7 @@ function badgeEl(u, where, full) {
   if(isOwner52Suit(personalOf(u,where)?.id)&&u?.deco?.badge_mode!=='custom')return null
   if(decoHidden(u,'badge')||u?.deco?.badge_mode==='none')return null
   const community=decoAt(u,where)?.community?.badge,communityBadge=communityClass(community,'badge')
-  if(communityBadge)return h('span',{class:communityBadge.trim(),title:communityName(community),'aria-label':'社区徽章'})
+  if(communityBadge)return h('span',{class:communityBadge.trim(),title:communityName(community),'data-community-badge-name':community,'aria-label':'社区徽章'})
   if(u?.deco?.badge_mode==='custom'){const d=u.deco;if(d.bs&&d.bs!=='all'&&d.bs!==where&&where!=='card')return null;return d.bd?badgeChip(d.bd,where!=='card'&&!full,d.bn||0,d.bl):null}
   const guess=guessOf(u,where)
   if(guess&&!decoHidden(u,'badge'))return guessBadge(guess)
@@ -2139,7 +2140,7 @@ function openBubbleSettings(anchor) {
   const syncMotion = () => {
     const mode = bubbleMotion()
     motion.value = mode
-    motionStatus.textContent = mode === 'play' ? '气泡动画已开启，不受浏览器或系统减弱动画设置影响。' : '气泡动画已手动暂停，显示静态画面。'
+    motionStatus.textContent = mode === 'play' ? '气泡动画已开启。社区装扮遵循系统的减少动态效果设置。' : '气泡动画已手动暂停，显示静态画面。'
   }
   const dialog = h('dialog', { class:'bubble-dialog', 'aria-labelledby':'bubble-settings-title' },
     h('header', null, h('h2', { id:'bubble-settings-title' }, '气泡显示设置'), h('button', { class:'btn-icon', type:'button', 'aria-label':'关闭气泡设置', onclick:close }, icon('close'))),
@@ -2349,7 +2350,7 @@ function decoEditor(initialTrial=null, initialCategory) {
       field('称号',t,'显示在昵称后面'),
       h('div',{class:'deco-grid'},h('div',{class:'field'},h('span',{class:'field-label'},'颜色'),h('div',{class:'deco-colors'},color('c','字'),color('c2','底'),color('bc','边框'))),h('div',{class:'field'},h('span',{class:'field-label'},'字体'),font)),
       field('形状',seg('sh',DECO_SHAPE)),field('填充',seg('fill',DECO_FILL)),field('动效',seg('fx',DECO_FX)),
-      field('炫彩昵称配色',fancyBox,S.me.fancy?'只换颜色，流动效果不变':'配色先保存，获得炫彩昵称后生效'),
+      field('炫彩昵称配色',fancyBox,S.me.fancy?'自定义昵称的渐变配色':'配色先保存，获得炫彩昵称后生效'),
     ]},
     {id:'badges',label:'徽章',keywords:'成就 图标 佩戴 位置 范围',nodes:[
       showcaseBox,
@@ -7469,25 +7470,31 @@ function openFish() {
     const pd = pw.document
     pd.head.replaceChildren()
     pd.body.replaceChildren()
-    for (const n of document.head.querySelectorAll('link[rel="stylesheet"], style')) {
+    for (const n of document.head.querySelectorAll(copyableStyleSelector)) {
       const c = n.cloneNode(true)
       if (n.href) c.href = n.href
       pd.head.append(c)
     }
     // 主题、配色变量、模糊、老板键状态跟主页面同步
     const html = pd.documentElement
+    const syncPopoutMotion = () => syncPageMotion(pd)
     const mirror = () => {
       for (const at of [...html.attributes]) html.removeAttribute(at.name)
-      for (const at of document.documentElement.attributes) if (at.name !== 'data-skin') html.setAttribute(at.name, at.value)
+      for (const at of document.documentElement.attributes) {
+        if (at.name !== 'data-skin' && at.name !== 'data-page-hidden') html.setAttribute(at.name, at.value)
+      }
       html.classList.add('fish-pip')
+      syncPopoutMotion()
     }
     mirror()
     const mo = new MutationObserver(mirror)
     mo.observe(document.documentElement, { attributes: true })
     main.style.width = main.style.height = root.style.left = root.style.top = ''
     root.classList.add('in-pip')
+    const releaseCommunitySkins = observeCommunitySkinDocument(pd)
     pd.body.append(root)
     F.pip = pw
+    pd.addEventListener('visibilitychange', syncPopoutMotion)
     pd.addEventListener('pointerdown', popOutside)
     pd.addEventListener('click', (e) => {
       const cell = e.target.closest('.fish-body .cell')
@@ -7510,6 +7517,8 @@ function openFish() {
       gone = true
       clearInterval(poll)
       mo.disconnect()
+      pd.removeEventListener('visibilitychange', syncPopoutMotion)
+      releaseCommunitySkins()
       if (F.pip !== pw) return
       F.pip = null
       if (F.closing || F.unloading || FISH !== F) return
@@ -12133,9 +12142,9 @@ function chatGalleryDock(workspace) {
     freshBtn.hidden = !n
     freshBtn.textContent = (n > 99 ? '99+' : n) + ' 条新帖'
     const badge = n || (c?.unread ?? 0)
-    // 数字角标可在设置里关掉；有新帖时不管角标开不开，收起的按钮都转炫彩边框、文字变艺术字弹跳
-    const pill = badge && gfPref('badge', '1') === '1' ? h('i', { class: 'chat-badge' + (n ? ' gf-pulse' : '') }, badge > 99 ? '99+' : badge) : null
-    const word = () => h('span', { class: 'gf-rail-label' }, [...'图廊'].map((ch, i) => h('b', { style: { '--i': i } }, ch)))
+    // 设置可关闭数字角标。收起的图廊有新帖时，入口仍显示渐变边框与字样，首次出现时短暂移动。
+    const pill = badge && gfPref('badge', '1') === '1' ? h('i', { class: 'chat-badge' }, badge > 99 ? '99+' : badge) : null
+    const word = () => h('span', { class: 'gf-rail-label' }, h('b', null, '图'), h('b', null, '廊'))
     // 「有新内容」= 上次打开侧栏之后又发了帖子（记在本机 gf:seen），或侧栏开着期间轮询到的新帖。
     // 打开侧栏（电脑展开 / 手机拉出抽屉）看到列表后才清掉；每次进群聊重新加载不会把它归零。
     const latest = c?.latest || 0, seen = Number(gfPref('seen', '0')) || 0
@@ -13057,11 +13066,12 @@ async function chatPopout(g0, { pip = false } = {}) {
     const v = document.documentElement.getAttribute(a)
     if (v != null) doc.documentElement.setAttribute(a, v)
   }
-  document.querySelectorAll('link[rel="stylesheet"], style').forEach((l) => doc.head.append(l.cloneNode(true)))
+  document.querySelectorAll(copyableStyleSelector).forEach((l) => doc.head.append(l.cloneNode(true)))
   const icoEl = document.querySelector('link[rel~="icon"]')
   if (icoEl) doc.head.append(icoEl.cloneNode(true))
   const releaseResources = observeResourceDocument(doc)
   const releaseTextGuard = textGuard(doc)
+  const releaseCommunitySkins = observeCommunitySkinDocument(doc)
   const pane = chatPane(g, { targetDocument: doc })
   doc.body.append(bar, pane.el, h('div', { id: 'toast', class: 'toast', role: 'status', 'aria-live': 'polite' }))
   saveCp()
@@ -13118,6 +13128,7 @@ async function chatPopout(g0, { pip = false } = {}) {
     pane.destroy()
     releaseTextGuard()
     releaseResources()
+    releaseCommunitySkins()
     PIPS.delete(win)
     popoutCleanups.delete(win)
     off()
