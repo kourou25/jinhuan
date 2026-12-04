@@ -36,6 +36,7 @@ window.sitePrompt = (text, value) => ask(text, 'prompt', value)
 window.siteAlert = (text) => { void ask(text, 'alert') }
 })();
 import {parseNovelExcerpt,novelExcerptCard} from '/novel-excerpt.js?v=472f7fbf'
+import {parseDrawCard,drawChatCard} from '/draw-card-embed.js?v=20261203'
 import {shiguangNameplate,shiguangSticker,animateShiguangMessage} from '/shiguang-host.js?v=472f7fbf'
 import {createSkinStatusAlerts} from '/skin-status-alerts.js?v=472f7fbf'
 import {communityClass,communityName,communityEntries,loadCommunitySkins} from '/community-skins.js?v=20261126'
@@ -2770,7 +2771,7 @@ function renderDetail(panel, meme) {
 
 function renderActions() {
   const nav = document.getElementById('actions')
-  document.querySelectorAll('[data-nav="series"], [data-nav="road"], [data-nav="bottles"], [data-nav="autumn"], [data-nav="dou"]').forEach((el) => { el.hidden = !S.me; el.style.display = S.me ? '' : 'none' })
+  document.querySelectorAll('[data-nav="series"], [data-nav="road"], [data-nav="bottles"], [data-nav="autumn"], [data-nav="dou"], [data-nav="draw"]').forEach((el) => { el.hidden = !S.me; el.style.display = S.me ? '' : 'none' })
   const mode = themeMode(), themeLabel = '主题：' + THEME_LABELS[mode] + '；点击切换'
   const themeBtn = h('button', { class: 'btn-icon theme-btn', title: themeLabel, 'aria-label': themeLabel, onclick: toggleTheme },
     icon(THEME_ICONS[mode]))
@@ -2804,7 +2805,7 @@ document.documentElement.dataset.mobileNav = localStorage.getItem(MOBILE_NAV_KEY
 function mobilePages(anchor) {
   const cur = document.querySelector('.mobile-nav [data-nav].on')?.dataset.nav
   const pages = [['wall', '图廊', 'image', '/'],
-    ['chat', '群聊', 'chat', '/chat'], ...(S.me ? [['road', '社区共建', 'pen', '/road']] : []), ...(S.me && !document.documentElement.hasAttribute('data-newbie') ? [['bottles', '漂流瓶', 'bottle', '/bottles']] : []), ...(S.me ? [['dou', '斗', 'sparkle', '/dou']] : []), ['novels','小说','book','/novels'], ['pets','鱼鱼谷','sparkle','/pets'], ...(S.me && !document.documentElement.hasAttribute('data-newbie') ? [['autumn','死如秋叶','leaf','/autumn']] : []), ['me', '我的', 'contacts', '/me']]
+    ['chat', '群聊', 'chat', '/chat'], ...(S.me ? [['road', '社区共建', 'pen', '/road']] : []), ...(S.me && !document.documentElement.hasAttribute('data-newbie') ? [['bottles', '漂流瓶', 'bottle', '/bottles']] : []), ...(S.me ? [['dou', '斗', 'sparkle', '/dou'], ['draw', '抽一下', 'sparkle', '/draw']] : []), ['novels','小说','book','/novels'], ['pets','鱼鱼谷','sparkle','/pets'], ...(S.me && !document.documentElement.hasAttribute('data-newbie') ? [['autumn','死如秋叶','leaf','/autumn']] : []), ['me', '我的', 'contacts', '/me']]
   openPop(anchor, h('nav', { class: 'mobile-more mobile-pages', 'aria-label': '切换页面' }, pages.map(([key, label, ic, path]) =>
     h('button', { class: 'mobile-more-item' + (cur === key ? ' on' : ''), type: 'button',
       'aria-current': cur === key ? 'page' : null, onclick: () => { closePop(); if(path.startsWith('https://'))window.open(path,'_blank','noopener');else navigate(path) } }, icon(ic), label, key === 'chat' && chatBadge()))),
@@ -3063,14 +3064,14 @@ function markNav() {
   const p = location.pathname
   const cur = p === '/' || p.startsWith('/t/') || p.startsWith('/u/') ? 'wall'
     : p.startsWith('/series') || p.startsWith('/s/') ? 'series'
-      : p.startsWith('/huancai') ? 'huancai' : p.startsWith('/novels') ? 'novels' : p.startsWith('/nsfw') ? 'nsfw' : p.startsWith('/chat') || p.startsWith('/dm') ? 'chat' : p.startsWith('/road') ? 'road' : p.startsWith('/bottles') ? 'bottles' : p.startsWith('/autumn') ? 'autumn' : p.startsWith('/dou') ? 'dou' : p.startsWith('/farm') ? 'farm' : p.startsWith('/pets') ? 'pets' : p.startsWith('/manor') ? 'manor' : p.startsWith('/me') ? 'me' : ''
+      : p.startsWith('/huancai') ? 'huancai' : p.startsWith('/novels') ? 'novels' : p.startsWith('/nsfw') ? 'nsfw' : p.startsWith('/chat') || p.startsWith('/dm') ? 'chat' : p.startsWith('/road') ? 'road' : p.startsWith('/bottles') ? 'bottles' : p.startsWith('/autumn') ? 'autumn' : p.startsWith('/dou') ? 'dou' : p.startsWith('/draw') ? 'draw' : p.startsWith('/farm') ? 'farm' : p.startsWith('/pets') ? 'pets' : p.startsWith('/manor') ? 'manor' : p.startsWith('/me') ? 'me' : ''
   if (p.startsWith('/m/')) return
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === cur))
   const login = document.querySelector('#actions .btn-login')
   if (login) login.href = loginHref()
   const title=document.getElementById('mobile-page-title')
   if(title) {
-    title.textContent=p.startsWith('/dm')?'私信':({wall:'图廊',series:'图集',chat:'群聊',road:'社区共建',bottles:'漂流瓶',autumn:'死如秋叶',dou:'斗',farm:'农场',pets:'鱼鱼谷',manor:'肥鱼庄园',novels:'小说',huancai:'欢彩',nsfw:'RZP',me:'我的'})[cur] || '尽欢'
+    title.textContent=p.startsWith('/dm')?'私信':({wall:'图廊',series:'图集',chat:'群聊',road:'社区共建',bottles:'漂流瓶',autumn:'死如秋叶',dou:'斗',draw:'抽一下',farm:'农场',pets:'鱼鱼谷',manor:'肥鱼庄园',novels:'小说',huancai:'欢彩',nsfw:'RZP',me:'我的'})[cur] || '尽欢'
     title.setAttribute('aria-label', '切换页面，当前' + title.textContent)
     title.append(chatBadge('chat-badge mobile-chat-badge'))
   }
@@ -10353,7 +10354,8 @@ function chatMsg(m, { cont, pane, pending } = {}) {
     if (m.reply_to) ref = chatReference(m.reply_to, pane)
     // 正文里贴了图片直链：显示成图；整条只有这个链接时就不再画文字气泡
     const excerpt=!botMessage && !m.redpack && parseNovelExcerpt(m.body||'')
-    const lnk = !botMessage && !excerpt && m.body ? bodyImgUrl(m.body) : null
+    const drawCard=!botMessage && !m.redpack && !excerpt && parseDrawCard(m.body||'')
+    const lnk = !botMessage && !excerpt && !drawCard && m.body ? bodyImgUrl(m.body) : null
     const edited = m.edited_at && h('span', { class: 'cm-edited', title: '编辑于 ' + new Date(m.edited_at * 1000).toLocaleString('zh-CN', { hour12: false }) }, '（已编辑）')
     if (m.road_id) body.push(h('a', { class: 'cm-road', href: `/road?item=${m.road_id}`, 'data-link': '' }, `已转到鞭打 #${m.road_id}`))
     if (m.redpack) body.push(h('button', { type: 'button', class: 'cm-redpack' + (m.redpack.solved ? ' is-open' : ''), 'aria-label': '打开红包',
@@ -10363,14 +10365,15 @@ function chatMsg(m, { cont, pane, pending } = {}) {
       h('span', { class: 'cm-redpack-copy' }, h('strong', null, m.redpack.prompt || (m.redpack.game==='free_guess'?'一起猜词吧':'给你一个红包')),
         h('span', null, m.redpack.provider==='coin52'?'红包 · 站内积分':m.redpack.game==='free_guess'?'欢欢猜词 · 无 LDC 奖励':m.redpack.game==='ldc'?`${m.redpack.draw?.kind==='lottery'?'限时抽奖':({fixed:'普通红包',random:'拼手气',guess:'欢欢猜词',clues:'逐步线索'})[m.redpack.ldc_mode]||'本站红包'} · ${(m.redpack.ldc_total/100).toFixed(m.redpack.payment_provider==='coin52'?0:2)} ${m.redpack.payment_provider==='coin52'?'D币':'LDC'}`:m.redpack.provider && m.redpack.provider!=='native' ? `${({hb:'HB',credit:'Credit',fish:'Fish'})[m.redpack.provider]} 红包` : `${({ open: '直接开', phrase: '复读红包', cipher: '解个谜', image: '猜张图' })[m.redpack.mode]}${m.redpack.ldc_total!=null?` · ${(m.redpack.ldc_total/100).toFixed(m.redpack.payment_provider==='coin52'?0:2)} ${m.redpack.payment_provider==='coin52'?'D币':'LDC'}`:''}${m.redpack.solved ? ' · 已拆封' : ''}`),['guess','clues'].includes(m.redpack.ldc_mode)&&h('span',null,m.redpack.ldc_response_mode==='similarity'?`答案 ${m.redpack.ldc_answer_length} 字 · 相关度模式`:'是非问答'),['guess','clues'].includes(m.redpack.ldc_mode)&&h('span',null,'打开分屏参与猜词')),
       h('span', { class: 'cm-redpack-foot' }, m.redpack.game==='free_guess'?'进入猜词专区':m.redpack.snapshot?.claimed ? '已领取' : ({exhausted:'被抢光啦',expired:'已过期',cancelled:'已取消',registered:'等待开奖',drawing:'正在开奖',not_won:'未中奖',payment_pending:'等待发放',simulation:'模拟奖励',draft:'尚未开放',unconfirmed:'结果待核对'})[m.redpack.snapshot?.state] || (m.redpack.draw?.kind==='lottery'?'参与 / 查看抽奖':m.redpack.provider && m.redpack.provider!=='native' || m.redpack.solved ? '查看红包' : '戳我拆开'), h('span', null, (m.redpack.provider==='coin52'||m.redpack.payment_provider==='coin52')?dcoinIcon(h):m.redpack.game==='free_guess'?'猜词游戏':m.redpack.game==='ldc'||m.redpack.provider && m.redpack.provider!=='native'?'LDC 红包':m.redpack.ldc_count!=null?`${m.redpack.ldc_count} 份奖励 · ${m.redpack.opened} 人拆封`:`${m.redpack.opened} 人拆过`))))
-    const displayBody=excerpt?m.body:m.redpack?m.body:socialMessageText(m.body||'')
+    const displayBody=(excerpt||drawCard)?m.body:m.redpack?m.body:socialMessageText(m.body||'')
     if(excerpt)body.push(h('div',{class:'cm-text cm-novel-outer'},novelExcerptCard(excerpt,h),edited))
+    if(drawCard)body.push(h('div',{class:'cm-text cm-draw-outer'},drawChatCard(drawCard,h,{onInspect:async(cardId)=>{try{const {inspectDrawCardDialog}=await import('/draw.js?v=20261204d');inspectDrawCardDialog(cardId,{api,h,toast})}catch(e){toast(e.message,'err')}}}),edited))
     if (botMessage) body.push(h('div', { class: 'cm-text cm-bot-text' }, m.body))
-    else if (!excerpt && (!m.redpack || m.redpack.shared) && displayBody && !lnk?.only) body.push(h('div', stkOnly(displayBody) ? { class:'cm-text stk-only' } : bubbleView(m.user, 'cm-text','chat',false,m.id),
+    else if (!excerpt && !drawCard && (!m.redpack || m.redpack.shared) && displayBody && !lnk?.only) body.push(h('div', stkOnly(displayBody) ? { class:'cm-text stk-only' } : bubbleView(m.user, 'cm-text','chat',false,m.id),
       (raffleOf(m.user)||personalOf(m.user,'chat')) ? h('span', { class:'ds-copy rt-copy' }, richBody(displayBody, { md:'lite' }), edited) : [richBody(displayBody, { md: 'lite' }), edited]))
     if (lnk) body.push(linkImg(lnk.url, lnk.only && edited))
     if (m.media_expired) body.push(h('div', { class:'cm-gone', role:'note' }, '附件已超过七天，无法查看'))
-    if (!botMessage && !pending && !excerpt) body.push(...socialCards(m,{h,api,onRemoval,onOpenMedia:openSocialMedia,renderVideo:im=>mediaVideo(im),onPost:(anchor,index)=>m.meme_id?navigate('/m/'+m.meme_id):chatToPost(m,pane,anchor,'social-post-'+m.id,index)}))
+    if (!botMessage && !pending && !excerpt && !drawCard) body.push(...socialCards(m,{h,api,onRemoval,onOpenMedia:openSocialMedia,renderVideo:im=>mediaVideo(im),onPost:(anchor,index)=>m.meme_id?navigate('/m/'+m.meme_id):chatToPost(m,pane,anchor,'social-post-'+m.id,index)}))
     const all = m.redpack && !m.redpack.shared ? [] : m.media?.length ? m.media : m.image ? [{ u: m.image, w: m.width, h: m.height }] : []
     const files = all.filter((x) => x.k === 'f')
     const media = all.filter((x) => x.k !== 'f')
@@ -13211,6 +13214,17 @@ async function renderDouRoute(){
     await mountDou(main,{user:S.me,api,h,icon,onLeave:onPageLeave,navigate,toast,avatar,confirm:window.siteConfirm})
   }catch(e){if(!left)main.replaceChildren(emptyState('「斗」暂时打不开',e.message,h('button',{class:'btn',onclick:renderDouRoute},'重试')))}
 }
+async function renderDrawRoute(){
+  if(!S.me){main.replaceChildren(emptyState('登录后才能进入「抽一下」','手撕 3D 金属箔卡包，收集名人、二次元与尽欢群像',h('a',{class:'btn btn-primary sm',href:loginHref()},'登录')));return}
+  let left=false;onPageLeave(()=>{left=true});main.replaceChildren(loadingBox())
+  try{
+    if(!document.getElementById('draw-styles'))document.head.append(h('link',{id:'draw-styles',rel:'stylesheet',href:'/draw.css?v=20261204d'}))
+    if(!document.getElementById('draw-ref-styles'))document.head.append(h('link',{id:'draw-ref-styles',rel:'stylesheet',href:'/draw-ref.css?v=20261203f'}))
+    if(!document.getElementById('draw-ref-bridge'))document.head.append(h('link',{id:'draw-ref-bridge',rel:'stylesheet',href:'/draw-ref-bridge.css?v=20261204d'}))
+    const {mountDraw}=await import('/draw.js?v=20261204d');if(left)return
+    await mountDraw(main,{user:S.me,api,h,icon,onLeave:onPageLeave,navigate,toast,avatar,confirm:window.siteConfirm})
+  }catch(e){if(!left)main.replaceChildren(emptyState('「抽一下」暂时打不开',e.message,h('button',{class:'btn',onclick:renderDrawRoute},'重试')))}
+}
 function renderNsfw(){
   main.replaceChildren(emptyState('RZP 暂停开放','已有内容已保留。',h('button',{class:'btn',onclick:()=>navigate('/')},'返回图廊')))
 }
@@ -13259,6 +13273,7 @@ const ROUTES = [
   [/^\/bottles(?:\/(?:new|mine|admin|b\/\d+))?$/, () => renderBottles()],
   [/^\/autumn(?:\/.*)?$/, () => renderAutumnRoute()],
   [/^\/dou(?:\/.*)?$/, () => renderDouRoute()],
+  [/^\/draw(?:\/.*)?$/, () => renderDrawRoute()],
   [/^\/farm$/, () => renderFarmRoute()],
   [/^\/dm(?:\/(?:\d+|new\/-?\d+))?$/, () => renderDmRoute()],
   [/^\/chat(?:\/(\d+))?$/, (m) => renderChat(Number(m[1]) || 0)],
@@ -13362,6 +13377,7 @@ function pageTitle(path, search) {
   if (path.startsWith('/bottles')) return '漂流瓶'
   if (path.startsWith('/autumn')) return '死如秋叶'
   if (path.startsWith('/dou')) return '斗'
+  if (path.startsWith('/draw')) return '抽一下'
   if (path.startsWith('/farm')) return '欢欢农场'
   if (path.startsWith('/u/')) return '@' + dec(path.slice(3))
   if (path.startsWith('/t/')) return '#' + dec(path.slice(3))

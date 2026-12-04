@@ -22,7 +22,7 @@ simple = { limit = 10, period = 60 }
 [assets]
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/auth/*", "/img/*", "/ext", "/m/*", "/s/*", "/admin/ai", "/admin/flags", "/admin/invites", "/me/invites", "/me/account", "/me/account/email", "/me/account/password", "/login", "/register", "/reset", "/i/*", "/i", "/welcome", "/", "/activate", "/music", "/farm", "/chat", "/chat/*", "/road", "/autumn", "/autumn/*", "/dou", "/dou/*", "/novels", "/novels/*", "/slime", "/arcade", "/arcade/*", "/pets", "/manor", "/hb/*", "/oauth/*", "/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"]
+run_worker_first = ["/api/*", "/auth/*", "/img/*", "/ext", "/m/*", "/s/*", "/admin/ai", "/admin/flags", "/admin/invites", "/me/invites", "/me/account", "/me/account/email", "/me/account/password", "/login", "/register", "/reset", "/i/*", "/i", "/welcome", "/", "/activate", "/music", "/farm", "/chat", "/chat/*", "/road", "/autumn", "/autumn/*", "/dou", "/dou/*", "/draw", "/draw/*", "/novels", "/novels/*", "/slime", "/arcade", "/arcade/*", "/pets", "/manor", "/hb/*", "/oauth/*", "/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"]
 
 [[d1_databases]]
 binding = "DB"

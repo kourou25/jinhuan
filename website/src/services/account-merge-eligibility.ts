@@ -56,6 +56,7 @@ export const MERGE_RELATION_POLICY={
   leap_posts:{user_id:'block'},leap_comments:{user_id:'block'},leap_likes:{user_id:'block'},
   autumn_reports:{reporter_id:'block',handled_by:'block'},autumn_reveals:{actor_id:'block'},autumn_leaves:{user_id:'clear',giver_id:'clear'},autumn_memorial:{user_id:'clear'},autumn_gifts:{sender_id:'block',recipient_id:'block'},autumn_opt_out:{user_id:'clear'},
   dou_heroes:{user_id:'block'},dou_items:{user_id:'block'},dou_progress:{user_id:'block'},dou_achievements:{user_id:'block'},dou_battles:{attacker:'block',defender:'block'},dou_roles:{user_id:'clear'},dou_board:{user_id:'block'},
+  draw_players:{user_id:'block'},draw_cards:{user_id:'block',target_user_id:'clear'},draw_collection:{user_id:'block'},draw_achievements:{user_id:'block'},draw_opt_out:{user_id:'clear'},draw_gift_claims:{user_id:'block'},draw_member_profiles:{user_id:'clear'},draw_member_submissions:{target_user_id:'clear',author_user_id:'clear'},draw_custom_packs:{creator_user_id:'block'},draw_custom_cards:{creator_user_id:'block'},draw_market_state:{user_id:'clear'},draw_pack_inventory:{user_id:'block'},
 } as const
 
 const contentTables:Record<string,string>={guess_free_rounds:'owner_id',guess_room_messages:'user_id',memes:'author_id',comments:'user_id',chat_boosts:'user_id',road_items:'user_id',
@@ -91,6 +92,7 @@ assetsTables.instant_card_fingers='user_id';assetsTables.instant_card_receipts='
 assetsTables.coin52_packets='owner_id';assetsTables.coin52_packet_slots='recipient_id'
 assetsTables.chat_bot_installations='created_by'
 assetsTables.dou_heroes='user_id'
+assetsTables.draw_players='user_id'
 
 // 单条只读查询；最终事务可将同一SQL作为标量子查询嵌入claim门槛，避免仅在HTTP预检。
 // 只使用6个绑定参数，防止关联表增长耗尽D1参数预算。
