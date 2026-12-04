@@ -165,7 +165,7 @@ function skinDetail(skin, { archived, source, onFeedback, onWear, syncAvailable 
     skin.license ? el('span', null, '许可 ' + skin.license) : null)
   const [share, shareStatus] = shareButton(skin)
   const actions = el('div', { className: 'ch-actions' },
-    !archived && onWear ? button('去装扮设置', () => onWear(), 'btn btn-primary') : null,
+    !archived && onWear ? button('去装扮设置', () => onWear(skin.id), 'btn btn-primary') : null,
     onFeedback ? button('反馈这套装扮', () => onFeedback(skin.id, source || undefined)) : null,
     syncAvailable ? internalLink('查看作品更新', roadLink('updates', { skin: skin.id }), 'btn btn-ghost') : null,
     share,

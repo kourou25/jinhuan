@@ -38,7 +38,11 @@ window.siteAlert = (text) => { void ask(text, 'alert') }
 import {refreshMessageReference} from '/message-reference.js?v=472f7fbf'
 // 一对一私信：仅在页面可见时轮询，离开页面即释放定时器和请求。
 export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,onRead,compose,renderText,renderMedia}) {
-  const state={threadId:Number(path.match(/^\/dm\/(\d+)$/)?.[1]||0),peer:null,draft:null,newest:0,oldest:0,loading:false,closed:false,since:0,reply:null,edit:null,sending:false}
+  const state={threadId:Number(path.match(/^\/dm\/(\d+)$/)?.[1]||0),peer:null,draft:null,newest:0,history:false,loading:false,closed:false,since:0,lastRead:0,readingThrough:0,reply:null,edit:null,sending:false}
+  const maxRows=200
+  let view=new AbortController(),pollRequest=null,editDraft=null
+  const isCurrent=request=>!state.closed&&request===view
+  function stopPoll(){pollRequest?.abort();pollRequest=null}
   const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
   const button=(label,cls,fn)=>{const e=node('button',cls,label);e.type='button';e.addEventListener('click',fn);return e}
   const api=async(path,options={})=>{
@@ -47,7 +51,7 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,onRead,c
     if(!response.ok)throw new Error(data.error||'请求失败')
     return data
   }
-  const post=(path,body,method='POST')=>api(path,{method,body:JSON.stringify(body)})
+  const post=(path,body,method='POST',signal)=>api(path,{method,body:JSON.stringify(body),signal})
   const report=(error)=>{notice.textContent=error?.message||String(error);notice.hidden=false}
   const shell=node('section','dm-page'),top=node('header','dm-top'),layout=node('div','dm-layout')
   const back=node('a','dm-back','← 群聊');back.href='/chat';back.dataset.link=''
@@ -56,12 +60,31 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,onRead,c
   const side=node('aside','dm-side'),search=node('input','dm-search'),results=node('div','dm-search-results'),threads=node('div','dm-threads')
   search.type='search';search.placeholder='找人发私信';search.autocomplete='off';search.setAttribute('aria-label','搜索私信对象')
   side.append(node('h2','','会话'),search,results,threads)
-  const pane=node('section','dm-pane'),head=node('header','dm-pane-head'),feed=node('div','dm-feed'),older=button('查看更早的消息','dm-older',loadOlder)
+  const pane=node('section','dm-pane'),head=node('header','dm-pane-head'),feed=node('div','dm-feed')
+  const older=button('查看更早的消息','dm-older',()=>loadMessages(true)),latest=button('回到最新','dm-older dm-latest',()=>loadMessages())
   const composer=compose?.(),form=composer?.form||node('form','dm-compose'),input=composer?.input||node('textarea','dm-input'),send=composer?.send||button('发送','dm-send',()=>form.requestSubmit())
   const context=node('div','dm-compose-context');context.hidden=true
-  function setContext(message,edit=false,focus=true){if(edit&&composer?.hasMedia()){report(Error('请先发送或移除待发附件，再编辑消息'));return}state.reply=edit?null:message;state.edit=edit?message:null;composer?.setEditing(edit&&!!message);context.hidden=!message;context.replaceChildren();if(message){context.append(node('span','',(edit?'编辑文字：':'回复：')+(message.body||'[附件]')),button('取消','btn-text',()=>{setContext(null);if(edit)input.value=''}));if(edit)input.value=message.body;if(focus)input.focus()}}
+  function setInput(value){input.value=value;input.dispatchEvent(new Event('input'))}
+  function setContext(message,edit=false,focus=true){
+    if(focus&&state.sending)return
+    if(edit){
+      if(composer?.hasMedia()){report(Error('请先发送或移除待发附件，再编辑消息'));return}
+      if(!state.edit)editDraft={body:input.value,reply:state.reply}
+      const changed=state.edit?.id!==message.id
+      state.edit=message;state.reply=null
+      if(changed)setInput(message.body)
+    }else{
+      state.edit=null;state.reply=message??editDraft?.reply??null
+      if(editDraft){setInput(editDraft.body);editDraft=null}
+    }
+    composer?.setEditing(!!state.edit)
+    const target=state.edit||state.reply
+    context.hidden=!target;context.replaceChildren()
+    if(target)context.append(node('span','',(state.edit?'编辑文字：':'回复：')+(target.body||'[附件]')),button('取消','btn-text',()=>setContext(null)))
+    if(focus)input.focus()
+  }
   if(!composer){input.placeholder='发一条私信';input.maxLength=2000;input.rows=2;input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit()}});form.append(input,send)}
-  form.prepend(context);pane.append(head,older,feed,form)
+  form.prepend(context);pane.append(head,older,feed,latest,form)
   const enable=value=>{if(composer)composer.setEnabled(value);else input.disabled=!value;send.disabled=!value}
   if(sidebarHost){shell.classList.add('dm-embedded');sidebarHost.replaceChildren(side);layout.append(pane);shell.append(notice,layout)}
   else{layout.append(side,pane);shell.append(top,notice,layout)}
@@ -71,7 +94,7 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,onRead,c
     shell.style.height=Math.max(260,vh-shell.getBoundingClientRect().top-bottom-8)+'px'}
   visualViewport?.addEventListener('resize',fit);addEventListener('resize',fit);requestAnimationFrame(fit)
   let searchTimer=0,searchAbort=null,threadTimer=0,listTimer=0,nonce=null,nonceBody='',nonceBodyKey=''
-  function cleanup(){state.closed=true;composer?.destroy();clearTimeout(searchTimer);clearInterval(threadTimer);clearInterval(listTimer);searchAbort?.abort();document.removeEventListener('visibilitychange',onVisible);visualViewport?.removeEventListener('resize',fit);removeEventListener('resize',fit)}
+  function cleanup(){state.closed=true;view.abort();stopPoll();composer?.destroy();clearTimeout(searchTimer);clearInterval(threadTimer);clearInterval(listTimer);searchAbort?.abort();document.removeEventListener('visibilitychange',onVisible);visualViewport?.removeEventListener('resize',fit);removeEventListener('resize',fit)}
   onLeave(cleanup)
   if(!me){side.replaceChildren(node('p','dm-empty','登录后可以与其他成员私信'));pane.replaceChildren();return cleanup}
   function label(peer){return peer?.name||peer?.username||'成员'}
@@ -87,7 +110,11 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,onRead,c
     if(m.media?.length&&renderMedia)bubble.append(renderMedia(m.media))
     row.append(bubble,time)
     if(!m.deleted){const tools=node('div','dm-message-tools');tools.append(button('回复','btn-text',()=>setContext(m)))
-      if(m.sender_id===me.id){tools.append(button('编辑','btn-text',()=>setContext(m,true)),button('撤回','btn-text',async()=>{if(!await window.siteConfirm('撤回这条私信？'))return;try{await post('/dm/messages/'+m.id,{},'DELETE');updateMessage({...m,deleted:true,body:'消息已撤回',media:[],reply_to:null});loadThreads();onRead?.()}catch(error){report(error)}}))}
+      if(m.sender_id===me.id){tools.append(button('编辑','btn-text',()=>setContext(m,true)),button('撤回','btn-text',async()=>{
+        const request=view
+        if(!await window.siteConfirm('撤回这条私信？')||!isCurrent(request))return
+        try{await post('/dm/messages/'+m.id,{},'DELETE');if(!isCurrent(request))return;updateMessage({...m,deleted:true,body:'消息已撤回',media:[],reply_to:null});loadThreads();onRead?.()}catch(error){if(isCurrent(request))report(error)}
+      }))}
       row.append(tools)}return row}
   function updateMessage(m){
     const old=feed.querySelector(`[data-id="${m.id}"]`)
@@ -99,35 +126,103 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,onRead,c
       const quote=row.querySelector('.dm-quote');if(quote)quote.textContent=quoteText(next.reply_to)
     }
     if(state.reply?.id===m.id&&m.thread_id===state.threadId)setContext(m.deleted?null:m,false,false)
+    if(editDraft?.reply?.id===m.id&&m.thread_id===state.threadId)editDraft.reply=m.deleted?null:m
   }
-  function showPeer(peer){state.peer=peer;notice.hidden=true;enable(true);head.replaceChildren(button('←','dm-pane-back',()=>{state.draft=null;navigate('/dm')}),node('strong','',label(peer)))
+  function showPeer(peer){state.peer=peer;notice.hidden=true;enable(true);head.replaceChildren(button('←','dm-pane-back',()=>navigate('/dm')),node('strong','',label(peer)))
     shell.classList.add('thread-open')}
-  function clearPeer(){state.peer=null;state.draft=null;state.threadId=0;state.newest=0;state.oldest=0;state.since=0;shell.classList.remove('thread-open');head.replaceChildren(node('strong','','选一个会话，或搜索成员'));feed.replaceChildren();older.hidden=true;enable(false)}
-  function appendMessages(items,prepend=false){if(!items.length)return
-    const atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<90,oldHeight=feed.scrollHeight
-    const frag=document.createDocumentFragment();items.forEach(m=>frag.append(messageRow(m)))
-    if(prepend)feed.prepend(frag);else feed.append(frag)
-    while(feed.children.length>200){if(prepend)feed.lastChild.remove();else feed.firstChild.remove()}
-    refreshDates()
-    if(prepend)feed.scrollTop+=feed.scrollHeight-oldHeight;else if(atBottom)feed.scrollTop=feed.scrollHeight
+  function setHistory(value){state.history=value;latest.hidden=!value}
+  function clearPeer(){
+    view.abort();view=new AbortController();stopPoll()
+    state.peer=null;state.draft=null;state.threadId=0;state.newest=0;state.since=0;state.lastRead=0;state.readingThrough=0
+    state.loading=false;state.sending=false;state.edit=null;editDraft=null
+    composer?.clear();setInput('');nonce=null;nonceBody='';nonceBodyKey='';setContext(null,false,false)
+    shell.classList.remove('thread-open');head.replaceChildren(node('strong','','选一个会话，或搜索成员'))
+    feed.replaceChildren();setHistory(false);older.hidden=true;older.disabled=latest.disabled=false;enable(false)
   }
-  async function openThread(id){state.draft=null;state.threadId=id;state.newest=0;state.oldest=0;feed.replaceChildren();older.hidden=true
-    try{const data=await api(`/dm/threads/${id}/messages`);if(state.closed||state.threadId!==id)return
-      showPeer(data.thread.peer);appendMessages(data.messages);state.oldest=data.messages[0]?.id||0;state.newest=data.messages.at(-1)?.id||0;older.hidden=!data.has_more
-      state.since=data.server_now||0;feed.scrollTop=feed.scrollHeight;await markRead();loadThreads()}catch(error){report(error);clearPeer()}}
-  async function markRead(){if(!state.threadId||document.visibilityState!=='visible')return
-    try{await post(`/dm/threads/${state.threadId}/read`,{through:state.newest},'PUT');if(!state.closed)onRead?.()}catch{} }
-  async function loadOlder(){if(!state.threadId||!state.oldest||state.loading)return
-    state.loading=true;older.disabled=true
-    try{const id=state.threadId,data=await api(`/dm/threads/${id}/messages?before=${state.oldest}`);if(state.closed||state.threadId!==id)return
-      appendMessages(data.messages,true);state.oldest=data.messages[0]?.id||state.oldest;older.hidden=!data.has_more}
-    catch(error){report(error)}finally{state.loading=false;older.disabled=false}}
-  async function pollThread(){if(state.closed||!state.threadId||document.visibilityState!=='visible')return
-    try{const id=state.threadId,data=await api(`/dm/threads/${id}/messages?after=${state.newest}&since=${state.since}`);if(state.closed||state.threadId!==id)return
-      for(const m of data.updates||[])updateMessage(m);state.since=data.server_now||state.since
-      const fresh=data.messages.filter(m=>m.id>state.newest&&!feed.querySelector(`[data-id="${m.id}"]`));appendMessages(fresh);state.newest=Math.max(state.newest,data.messages.at(-1)?.id||0)
-      if(fresh.length){await markRead();loadThreads()}}
-    catch(error){report(error)}}
+  function nearBottom(){return feed.scrollHeight-feed.scrollTop-feed.clientHeight<90}
+  function scrollAnchor(){
+    const top=feed.getBoundingClientRect().top
+    const row=Array.from(feed.children).find(row=>row.getBoundingClientRect().bottom>top)
+    return row&&{id:row.dataset.id,offset:row.getBoundingClientRect().top-top}
+  }
+  function restoreAnchor(anchor){
+    const row=anchor&&feed.querySelector(`[data-id="${anchor.id}"]`)
+    if(row)feed.scrollTop+=row.getBoundingClientRect().top-feed.getBoundingClientRect().top-anchor.offset
+    return !!row
+  }
+  function appendMessages(items,prepend=false){
+    const rows=Array.from(feed.children),seen=new Set(rows.map(row=>Number(row.dataset.id)))
+    items=items.filter(m=>!seen.has(m.id))
+    if(!items.length)return
+    const atBottom=nearBottom(),anchor=prepend||!atBottom?scrollAnchor():null
+    const overflow=feed.children.length+items.length-maxRows
+    // 保留正在阅读的消息，被裁掉的最新端由「回到最新」重新加载。
+    if(!prepend&&overflow>0&&rows.slice(0,overflow).some(row=>row.dataset.id===anchor?.id)){
+      setHistory(true);return
+    }
+    if(prepend)feed.prepend(...items.map(messageRow))
+    else{
+      let next=Number(rows.at(-1)?.dataset.id)>items[0].id?feed.firstElementChild:null
+      for(const m of items){
+        while(next&&Number(next.dataset.id)<m.id)next=next.nextElementSibling
+        feed.insertBefore(messageRow(m),next)
+      }
+    }
+    while(feed.children.length>maxRows){if(prepend)feed.lastChild.remove();else feed.firstChild.remove()}
+    if(overflow>0){if(prepend)setHistory(true);else older.hidden=false}
+    refreshDates()
+    if(!restoreAnchor(anchor)&&(prepend||atBottom))feed.scrollTop=feed.scrollHeight
+  }
+  async function loadMessages(prepend=false){
+    const id=state.threadId,request=view,before=feed.firstElementChild?.dataset.id
+    if(!isCurrent(request)||!id||state.loading||(prepend&&!before))return
+    stopPoll();state.loading=true;older.disabled=latest.disabled=true;notice.hidden=true
+    try{
+      const data=await api(`/dm/threads/${id}/messages`+(prepend?'?before='+before:''),{signal:request.signal})
+      if(!isCurrent(request))return
+      if(!prepend){
+        if(!state.peer)showPeer(data.thread.peer)
+        feed.replaceChildren();setHistory(false)
+        state.newest=data.messages.at(-1)?.id||0;state.since=data.server_now||0
+        state.lastRead=Math.max(state.lastRead,data.thread.last_read||0)
+      }
+      const top=feed.getBoundingClientRect().top
+      appendMessages(data.messages,prepend);older.hidden=!data.has_more
+      if(prepend)feed.scrollTop+=feed.getBoundingClientRect().top-top
+      if(!prepend){feed.scrollTop=feed.scrollHeight;loadThreads()}
+    }catch(error){if(isCurrent(request)){if(!state.peer)clearPeer();report(error)}}
+    finally{if(isCurrent(request)){state.loading=false;older.disabled=latest.disabled=false;markRead()}}
+  }
+  async function markRead(){
+    if(state.closed||!state.threadId||state.history||state.loading||!nearBottom()||document.visibilityState!=='visible')return
+    const through=Math.min(state.newest,Number(feed.lastElementChild?.dataset.id)||0)
+    if(through<=Math.max(state.lastRead,state.readingThrough))return
+    const request=view;state.readingThrough=through
+    try{
+      const data=await post(`/dm/threads/${state.threadId}/read`,{through},'PUT',request.signal)
+      if(isCurrent(request)){state.lastRead=Math.max(state.lastRead,data.last_read||through);onRead?.();loadThreads()}
+    }catch{}finally{if(isCurrent(request)&&state.readingThrough===through)state.readingThrough=0}
+  }
+  feed.addEventListener('scroll',markRead,{passive:true})
+  async function pollThread(){
+    if(state.closed||!state.threadId||!state.peer||state.loading||pollRequest||document.visibilityState!=='visible')return
+    const request=pollRequest=new AbortController()
+    try{
+      const data=await api(`/dm/threads/${state.threadId}/messages?after=${state.newest}&since=${state.since}`,{signal:request.signal})
+      if(pollRequest!==request)return
+      if(data.updates?.length){
+        const atBottom=!state.history&&nearBottom(),anchor=atBottom?null:scrollAnchor()
+        for(const m of data.updates)updateMessage(m)
+        if(atBottom)feed.scrollTop=feed.scrollHeight;else restoreAnchor(anchor)
+      }
+      state.since=data.server_now||state.since
+      const fresh=data.messages.filter(m=>m.id>state.newest)
+      if(!state.history)appendMessages(fresh)
+      state.newest=Math.max(state.newest,data.messages.at(-1)?.id||0)
+      markRead();if(fresh.length)loadThreads()
+    }catch(error){if(pollRequest===request)report(error)}
+    finally{if(pollRequest===request)pollRequest=null}
+  }
   async function loadThreads(){if(state.closed||document.visibilityState!=='visible')return
     try{const data=await api('/dm/threads');if(state.closed)return
       threads.replaceChildren(...(data.threads.length?data.threads.map(t=>{
@@ -138,22 +233,39 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,onRead,c
     catch(error){report(error)}}
   search.addEventListener('input',()=>{clearTimeout(searchTimer);searchAbort?.abort();const q=search.value.trim();if(!q){results.replaceChildren();return}
     searchTimer=setTimeout(async()=>{searchAbort=new AbortController();try{const data=await api('/dm/users?q='+encodeURIComponent(q),{signal:searchAbort.signal});if(state.closed||search.value.trim()!==q)return
-      results.replaceChildren(...data.users.map(u=>button(label(u)+' · @'+u.username,'dm-user',()=>{if(sidebarHost){navigate('/dm/new/'+u.id);return}state.draft=u;state.threadId=0;feed.replaceChildren();showPeer(u);older.hidden=true;results.replaceChildren();search.value='';input.focus()})))}catch(error){if(error.name!=='AbortError')report(error)}},220)})
-  input.addEventListener('input',()=>{if(input.value.trim()!==nonceBody)nonce=null})
+      results.replaceChildren(...data.users.map(u=>button(label(u)+' · @'+u.username,'dm-user',()=>{if(sidebarHost){navigate('/dm/new/'+u.id);return}clearPeer();state.draft=u;showPeer(u);results.replaceChildren();search.value='';input.focus()})))}catch(error){if(!state.closed&&error.name!=='AbortError')report(error)}},220)})
+  input.addEventListener('input',()=>{if(!state.edit&&input.value.trim()!==nonceBody)nonce=null})
   form.addEventListener('submit',async e=>{e.preventDefault();const body=input.value.trim();if(state.sending||(!body&&!composer?.hasMedia())||(!state.threadId&&!state.draft))return
     if([...body].length>2000){report(Error('私信文字不能超过2000字'));return}
-    state.sending=true;enable(false);nonceBody=body
-    try{const media=state.edit?[]:await composer?.media()||[],payload=JSON.stringify([body,media,state.reply?.id||0]);if(nonceBodyKey!==payload){nonce=null;nonceBodyKey=payload}const key=nonce||(nonce=crypto.randomUUID().replaceAll('-',''))
-      if(state.edit){const result=await post('/dm/messages/'+state.edit.id,{body},'PATCH');if(state.closed)return;updateMessage(result.message);input.value='';setContext(null);loadThreads();return}
-      const data=await post(state.threadId?`/dm/threads/${state.threadId}/messages`:`/dm/users/${state.draft.id}/messages`,{body,media,reply_to:state.reply?.id||0,nonce:key});if(state.closed)return
-      composer?.clear();input.value='';nonce=null;setContext(null);notice.hidden=true;if(!state.threadId){navigate('/dm/'+data.thread_id);return}
-      if(!feed.querySelector(`[data-id="${data.message.id}"]`))appendMessages([data.message]);state.newest=Math.max(state.newest,data.message.id);await markRead();loadThreads()}
-    catch(error){report(error)}finally{state.sending=false;if(!state.closed)enable(!!state.peer)}})
+    const request=view,{threadId,draft,edit,reply}=state
+    state.sending=true;enable(false)
+    try{
+      if(edit){
+        const result=await post('/dm/messages/'+edit.id,{body},'PATCH')
+        if(!isCurrent(request))return
+        updateMessage(result.message);setContext(null,false,false);notice.hidden=true;loadThreads();return
+      }
+      const media=await composer?.media()||[]
+      if(!isCurrent(request))return
+      const payload=JSON.stringify([body,media,reply?.id||0]);if(nonceBodyKey!==payload){nonce=null;nonceBodyKey=payload}
+      nonceBody=body
+      const key=nonce||(nonce=crypto.randomUUID().replaceAll('-',''))
+      const data=await post(threadId?`/dm/threads/${threadId}/messages`:`/dm/users/${draft.id}/messages`,{body,media,reply_to:reply?.id||0,nonce:key})
+      if(!isCurrent(request))return
+      composer?.clear();setInput('');nonce=null;setContext(null,false,false);notice.hidden=true
+      if(!threadId){navigate('/dm/'+data.thread_id);return}
+      // 立即显示已确认的发送结果，保留原轮询游标以补齐同时抵达的其他消息。
+      if(!state.loading&&!state.history&&data.message.id>state.newest)appendMessages([data.message])
+      stopPoll();pollThread();loadThreads()
+    }catch(error){if(isCurrent(request))report(error)}
+    finally{if(isCurrent(request)){state.sending=false;enable(!!state.peer)}}})
   function onVisible(){if(document.visibilityState==='visible'){loadThreads();pollThread()}}
   document.addEventListener('visibilitychange',onVisible)
   const initialThread=state.threadId,draftId=Number(path.match(/^\/dm\/new\/(-?\d+)$/)?.[1]||0)
-  clearPeer();loadThreads();if(initialThread)openThread(initialThread)
-  else if(draftId)api('/dm/users/'+draftId).then(data=>{if(!state.closed){state.draft=data.user;showPeer(data.user);input.focus()}}).catch(report)
+  clearPeer();loadThreads();if(initialThread){state.threadId=initialThread;loadMessages()}
+  else if(draftId){const request=view;api('/dm/users/'+draftId,{signal:request.signal})
+    .then(data=>{if(isCurrent(request)){state.draft=data.user;showPeer(data.user);input.focus()}})
+    .catch(error=>{if(isCurrent(request))report(error)})}
   threadTimer=setInterval(pollThread,5000);listTimer=setInterval(loadThreads,15000)
   return cleanup
 }

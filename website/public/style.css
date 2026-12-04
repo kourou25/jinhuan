@@ -1495,8 +1495,11 @@ span.img-broken:hover { color: var(--text-2); }
           mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
 .site-notice .notice.daily .notice-body { background: var(--gold-soft); }
+.nt-open { position: absolute; inset: 0; width: 100%; }
+.nt-open:focus-visible { outline-offset: -2px; }
 .nt-size { display: block; visibility: hidden; animation: none; }
-.nt-track { position: absolute; top: 6px; left: 0; display: flex; width: max-content; animation: nt-roll var(--dur, 16s) linear infinite; }
+.nt-track { position: absolute; top: 6px; left: 0; display: flex; width: max-content; pointer-events: none; animation: nt-roll var(--dur, 16s) linear infinite; }
+.nt-track :is(a, button) { pointer-events: auto; }
 .notice-body:hover .nt-track, .notice-body:focus-within .nt-track { animation-play-state: paused; }
 .nt-text {
   flex: none; padding: 0 2.5em 0 1em; white-space: nowrap; font-weight: 800; line-height: 1.6;
@@ -1509,7 +1512,7 @@ span.img-broken:hover { color: var(--text-2); }
 @keyframes nt-hue { to { background-position: 200% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .nt-size { display: none; }
-  .nt-track { position: static; animation: none; width: auto; }
+  .nt-track { position: relative; top: 0; animation: none; width: auto; }
   .nt-text { animation: none; white-space: normal; }
   .nt-text[aria-hidden] { display: none; }
 }

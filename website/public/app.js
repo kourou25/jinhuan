@@ -743,7 +743,7 @@ function requireLogin(why = '这个操作') {
 function loginPanel(why) {
   closePop()
   const back = S.modal
-  const close = () => { root.remove(); if (!back) document.body.classList.remove('lock') }
+  const close = () => { root.remove(); releaseFocus(); if (!back) document.body.classList.remove('lock') }
   const root = h('div', { class: 'login-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'login-t',
     onclick: (e) => { if (e.target === root) close() }, onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } } },
     h('div', { class: 'login-card' },
@@ -754,14 +754,13 @@ function loginPanel(why) {
       h('p', { class: 'muted' }, '登录完会回到这个页面。')))
   document.body.append(root)
   document.body.classList.add('lock')
-  root.querySelector('a').focus()
+  const releaseFocus = holdOverlay(root, { initial: () => root.querySelector('a') })
 }
 
 // 小确认框：choices = [[值, 文字, 样式]]，点外面或 Esc 视为 null
 function askChoice(title, text, choices) {
   return new Promise((done) => {
-    const prev = document.activeElement
-    const end = (v) => { root.remove(); prev?.focus?.(); done(v) }
+    const end = (v) => { root.remove(); releaseFocus(); done(v) }
     const root = h('div', { class: 'login-sheet ask-sheet', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'ask-t', 'aria-describedby': 'ask-d',
       onclick: (e) => { if (e.target === root) end(null) }, onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); end(null) } } },
       h('div', { class: 'login-card' },
@@ -769,7 +768,7 @@ function askChoice(title, text, choices) {
         h('p', { id: 'ask-d' }, text),
         h('div', { class: 'ask-acts' }, choices.map(([v, l, cls]) => h('button', { class: 'btn ' + (cls || 'btn-ghost'), type: 'button', onclick: () => end(v) }, l)))))
     document.body.append(root)
-    root.querySelector('button').focus()
+    const releaseFocus = holdOverlay(root, { initial: () => root.querySelector('button') })
   })
 }
 
@@ -825,17 +824,31 @@ const REWARD = {
 let POP = null
 function closePop() {
   if (!POP) return
-  POP.ro?.disconnect()
-  POP.cleanup?.()
-  POP.el.remove()
+  const { el, scopeAnchor, ro, cleanup } = POP
+  const restore = el.contains(el.ownerDocument.activeElement)
   POP = null
+  ro?.disconnect()
+  cleanup?.()
+  el.remove()
+  syncOverlay()
+  if (restore) focusOverlayTarget(scopeAnchor)
+  ensureOverlayFocus()
 }
 function openPop(anchor, content, { key, align = 'left', cls = '', up = false, focusScope = null } = {}) {
   if (POP && key && POP.key === key) return closePop()
+  const context = popAnchor(anchor)
+  const parentPop = context instanceof Node && POP?.el.contains(context) ? POP : null
+  const scopeAnchor = parentPop ? parentPop.scopeAnchor : context
+  // 从名单等浮层继续打开用户卡片时，保留点击位置，也沿用原触发点的焦点范围。
+  if (parentPop) {
+    const bounds = anchor.getBoundingClientRect()
+    anchor = { ownerDocument: anchor.ownerDocument, getBoundingClientRect: () => bounds }
+  }
   closePop()
   const el = h('div', { class: 'pop ' + cls, role: 'dialog' }, content)
   ;(anchor.ownerDocument || document).body.append(el)
-  POP = { el, key, anchor, up, align }
+  POP = { el, key, anchor, scopeAnchor, up, align }
+  syncOverlay()
   if (focusScope) {
     const doc = el.ownerDocument, win = doc.defaultView
     const inside = (node) => node && (el.contains(node) || focusScope.contains(node))
@@ -2164,7 +2177,7 @@ function decoHideSettings() {
     box('fancy', '不看别人的炫彩昵称'), box('badge', '不看别人的徽章'), box('css', '不看别人的自定义样式'))
 }
 // 装扮编辑：称号文字 + 颜色 / 字体 / 形状 / 填充 / 动效，炫彩名配色，气泡，生效范围；边改边预览
-function decoEditor(initialTrial=null, initialCategory) {
+function decoEditor(initialTrial=null, initialCategory, initialCommunitySkin) {
   const allCosmetics=S.me.cosmetic_access==='all'
   const d = { sh: 'pill', fill: 'solid', fx: 'none', sc: 'all', bs: 'all', c: '#ffffff', c2: '#16a34a', bc: '#16a34a', ...(S.me.deco || {}) }
   const preview = h('div', { class: 'deco-preview' })
@@ -2308,8 +2321,20 @@ function decoEditor(initialTrial=null, initialCategory) {
   refreshGuess()
   const communityPicker=h('div',{class:'community-picker'}),communityState=h('p',{class:'muted sm',role:'status'},'正在读取社区装扮…')
   let communityEntries=[],communityOwned=new Set()
+  let focusSkin = initialCommunitySkin
+  const workshopLink = (entry) => {
+    const href = communityHref('skins', { skin: entry.id })
+    return h('a', { class: 'cs-suite-link', href, 'aria-label': `在装扮工坊查看 ${entry.name}`, onclick: async (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const link = e.currentTarget
+      e.preventDefault()
+      if (saveBusy) return toast('正在保存装扮，请稍候')
+      if (snapshot(d) !== savedSnapshot && !await window.siteConfirm('装扮修改尚未保存，仍要离开并查看工坊详情吗？')) return
+      if (link.isConnected) navigate(href)
+    } }, '在装扮工坊查看')
+  }
   const curatedBubbleSelect=h('select',{class:'input','aria-label':'精选气泡',onchange:e=>{if(e.target.value){d.bb='aurora';if(d.community?.bubble){const next={...d.community};delete next.bubble;if(Object.keys(next).length)d.community=next;else delete d.community;drawCommunity(communityEntries)}}else delete d.bb;draw()}},h('option',{value:'',selected:d.bb!=='aurora'},'沿用套装气泡'),h('option',{value:'aurora',selected:d.bb==='aurora'},'极光流转 · qwddkxs'))
-  // 社区装扮：上面是套装卡片（一键整套佩戴），下面「单独搭配」逐项混搭。气泡需从限定池获得，其余部件免费佩戴
+  // 单独搭配放在社区套装列表前。气泡需从限定池获得，其余部件可直接佩戴。
   const COMMUNITY_PARTS=[['bubble','气泡'],['title','称号'],['badge','徽章'],['reply','回应框'],['frame','头像框']]
   const canWear=(x,kind)=>!!x.components?.[kind]&&(kind!=='bubble'||allCosmetics||communityOwned.has(x.id))
   const setCommunity=next=>{if(next.bubble){delete d.bb;curatedBubbleSelect.value=''}if(next.badge&&d.badge_mode==='none')d.badge_mode='set';if(Object.keys(next).length)d.community=next;else delete d.community;draw();drawCommunity(communityEntries)}
@@ -2325,8 +2350,9 @@ function decoEditor(initialTrial=null, initialCategory) {
       const chips=h('div',{class:'cs-suite-parts'},parts.map(([k,label])=>h('span',{class:'cs-chip'+(cur[k]===x.id?' on':'')+(canWear(x,k)?'':' locked'),title:canWear(x,k)?(cur[k]===x.id?'正在佩戴':'可佩戴'):'气泡需在限定气泡池获得'},(canWear(x,k)?'':'🔒 ')+label)))
       const wear=h('button',{type:'button',class:'btn sm '+(worn?'btn-ghost':'btn-primary'),disabled:!wearable.length,onclick:()=>{
         const next={...cur};if(worn)for(const [k] of wearable)delete next[k];else for(const [k] of wearable)next[k]=x.id;setCommunity(next)}},worn?'取下整套':wearable.length<parts.length?`佩戴可用的 ${wearable.length} 件`:'整套佩戴')
-      return h('article',{class:'cs-suite'+(worn?' worn':''),'aria-label':x.name+' · '+x.author},
-        h('header',null,h('strong',null,x.name),h('small',{class:'muted'},x.author+(x.archived?' · 已下架':''))),sample,chips,wear)
+      return h('article',{class:'cs-suite'+(worn?' worn':''),'data-skin':x.id,tabindex:-1,'aria-label':x.name+' · '+x.author},
+        h('header',null,h('strong',null,x.name),h('small',{class:'muted'},x.author+(x.archived?' · 已下架':''))),sample,chips,
+        h('div',{class:'cs-suite-actions'},wear,x.id!=='aurora-preset'&&workshopLink(x)))
     })
     const singles=h('details',{class:'cs-singles',open:Object.keys(cur).length>0&&!entries.some(x=>COMMUNITY_PARTS.filter(([k])=>canWear(x,k)).every(([k])=>cur[k]===x.id))},h('summary',null,'单独搭配（每个部件选不同套装）'),
       h('div',{class:'community-picker'},COMMUNITY_PARTS.map(([kind,label])=>{
@@ -2335,8 +2361,19 @@ function decoEditor(initialTrial=null, initialCategory) {
         return h('label',null,h('span',null,label),select)
       })))
     const clear=Object.keys(cur).length?h('button',{type:'button',class:'btn btn-text sm',onclick:()=>setCommunity({})},'全部取下社区装扮'):null
-    communityPicker.replaceChildren(h('div',{class:'cs-suites'},suites),singles,...(clear?[clear]:[]))
-    communityState.textContent=entries.length?'点「整套佩戴」一次换上整套；带 🔒 的气泡在限定气泡池获得。改完记得保存装扮。':'还没有社区投稿。'}
+    communityPicker.replaceChildren(singles,h('div',{class:'cs-suites'},suites),...(clear?[clear]:[]))
+    communityState.textContent=entries.length?'点「整套佩戴」一次换上整套；带 🔒 的气泡在限定气泡池获得。改完记得保存装扮。':'还没有社区投稿。'
+    if (focusSkin) {
+      const target = suites.find(card => card.dataset.skin === focusSkin)
+      focusSkin = null
+      if (target) requestAnimationFrame(() => {
+        if (!target.isConnected || !target.getClientRects().length) return
+        target.focus({ preventScroll: true })
+        target.scrollIntoView({ block: 'center' })
+      })
+      else communityState.textContent = '这套装扮当前不在可选择的目录中。'
+    }
+  }
   const getCommunity=()=>Promise.all([loadCommunitySkins(true),api('/community-bubbles/owned')]).then(([entries,rights])=>{communityOwned=new Set(rights.owned||[]);drawCommunity([...entries.filter(x=>x.id!=='aurora-preset'),{id:'aurora-preset',name:'极光流转',author:'qwddkxs',components:{title:true,badge:true,reply:true}}])}).catch(()=>{communityState.textContent='读取失败，请稍后重试。';communityPicker.replaceChildren(h('button',{type:'button',class:'btn btn-ghost sm',onclick:getCommunity},'重新读取'))})
   void getCommunity()
   const categories=settingsSections({h,label:'装扮分类',initial:initialCategory,sections:[
@@ -2449,7 +2486,7 @@ async function userCard(who, anchor) {
       u.posts > 0 && h('button', { class: 'btn btn-ghost sm', type: 'button', onclick: () => { closePop(); saveWallPrefs({ author: u.username }); navigate('/?author=' + encodeURIComponent(u.username)) } }, '看 TA 的图'),
       S.me?.is_admin && !u.is_admin && u.username !== S.me.username && h('button', { class: 'btn btn-ghost sm', type: 'button', onclick: () => { closePop(); memberAdmin(u.username) } }, '管理'),
       null)))
-  placePop(anchor, POP.el, 'left')
+  placePop(POP.anchor, popup, 'left')
 }
 
 function replyForm(m) {
@@ -2600,6 +2637,7 @@ function mediaVideo(im, { auto = false, onOpen = null } = {}) {
 // doc：弹出的聊天小窗里看图时传小窗的 document
 function openViewer(m, start = 0, { doc = document, seq = null, onClose = null } = {}) {
   // 全局只开一层：已经开着（分屏时群聊列还能点图）就把旧的那层直接换掉，不叠
+  const trigger = S.viewer?.trigger || (POP?.el.contains(doc.activeElement) ? POP.scopeAnchor : doc.activeElement)
   if (S.viewer) S.viewer.close(true)
   closePop()
   markSeen(m)
@@ -2726,9 +2764,12 @@ function openViewer(m, start = 0, { doc = document, seq = null, onClose = null }
     if (n > 1) { i = (i + d + n) % n; raw = false; show() }
   }
   // now：换图时立刻拿掉（不做淡出），免得新旧两层同时在
+  let releaseFocus
   const close = (now) => {
     if (doc.fullscreenElement === root) doc.exitFullscreen().catch(() => {})
     root.classList.remove('in')
+    root.inert = true
+    releaseFocus?.()
     if (now === true) root.remove()
     else setTimeout(() => root.remove(), 160)
     if (!S.modal || doc !== document) doc.body.classList.remove('lock')
@@ -2770,7 +2811,10 @@ function openViewer(m, start = 0, { doc = document, seq = null, onClose = null }
   doc.body.classList.add('lock')
   // 主页面在后台时动画帧可能暂停；小窗看图使用小窗自己的时钟。
   doc.defaultView.requestAnimationFrame(() => root.classList.add('in'))
-  S.viewer = { close, go, root, zoom: () => zoom(), zoomKey, doc }
+  S.viewer = { close, go, root, zoom: () => zoom(), zoomKey, doc, trigger }
+  if (doc === document && overlayScopes.length) {
+    releaseFocus = holdOverlay(root, { trigger, split: true, initial: () => root.querySelector('.vw-close') })
+  }
   show()
   if ((m.image_count || 1) > imgs.length) {
     api(`/memes/${m.id}`).then(({ meme }) => {
@@ -2851,7 +2895,7 @@ function renderActions() {
     icon(THEME_ICONS[mode]))
   const lookBtn = h('button', { class: 'btn-icon', title: '外观：背景 · 伪装', 'aria-label': '外观', 'data-pop': 'look', onclick: (e) => looksPanel(e.currentTarget) },
     icon('palette'))
-  const kids = [moyuBtn(), lookBtn, themeBtn, h('button', { class: 'btn btn-primary share', onclick: openCompose }, icon('plus'), h('span', { class: 'lbl' }, '发帖'))]
+  const kids = [moyuBtn(), lookBtn, themeBtn, h('button', { class: 'btn btn-primary share', 'aria-label': '发帖', onclick: openCompose }, icon('plus'), h('span', { class: 'lbl' }, '发帖'))]
   kids.slice(0,3).forEach(el=>el.classList.add('desktop-action'))
   kids.unshift(h('button',{class:'btn-icon mobile-action',type:'button','aria-label':'搜索帖子',onclick:e=>mobileSearch(e.currentTarget)},icon('search')))
   if (S.me) {
@@ -2867,7 +2911,10 @@ function renderActions() {
   kids.push(h('button',{class:'btn-icon mobile-action',type:'button','aria-label':'更多功能','data-pop':'mobilemore',onclick:e=>mobileMore(e.currentTarget)},icon('more')))
   nav.replaceChildren(...kids)
   document.querySelectorAll('.mobile-nav [data-nav]').forEach(a=>a.querySelector('span')?.replaceChildren(icon(({wall:'image',series:'apps',chat:'chat',road:'pen',bottles:'bottle',farm:'sprout',slime:'spark',arcade:'apps',huancai:'sparkle',me:'contacts'})[a.dataset.nav]||'apps')))
-  document.getElementById('mobile-page-title').onclick = e => mobilePages(e.currentTarget)
+  const pageTitle = document.getElementById('mobile-page-title')
+  pageTitle.setAttribute('aria-haspopup', 'dialog')
+  pageTitle.setAttribute('aria-expanded', 'false')
+  pageTitle.onclick = (e) => mobilePages(e.currentTarget)
   markNav()
 }
 const MOBILE_NAV_KEY = 'mobileNavCompact'
@@ -2877,13 +2924,19 @@ function setMobileNavCompact(compact) {
 }
 document.documentElement.dataset.mobileNav = localStorage.getItem(MOBILE_NAV_KEY) === '1' ? 'compact' : 'full'
 function mobilePages(anchor) {
-  const cur = document.querySelector('.mobile-nav [data-nav].on')?.dataset.nav
+  const cur = navSection(location.pathname)
   const pages = [['wall', '图廊', 'image', '/'],
+    ...(S.me ? [['series', '图集', 'apps', '/series']] : []),
     ['chat', '群聊', 'chat', '/chat'], ...(S.me ? [['road', '社区共建', 'pen', '/road']] : []), ...(S.me && !document.documentElement.hasAttribute('data-newbie') ? [['bottles', '漂流瓶', 'bottle', '/bottles']] : []), ...(S.me ? [['dou', '斗', 'sparkle', '/dou']] : []), ...(S.me && !document.documentElement.hasAttribute('data-newbie') ? [['draw', '抽一下', 'sparkle', '/draw']] : []), ['novels','小说','book','/novels'], ['pets','鱼鱼谷','sparkle','/pets'], ...(S.me && !document.documentElement.hasAttribute('data-newbie') ? [['autumn','死如秋叶','leaf','/autumn']] : []), ['me', '我的', 'contacts', '/me']]
-  openPop(anchor, h('nav', { class: 'mobile-more mobile-pages', 'aria-label': '切换页面' }, pages.map(([key, label, ic, path]) =>
-    h('button', { class: 'mobile-more-item' + (cur === key ? ' on' : ''), type: 'button',
-      'aria-current': cur === key ? 'page' : null, onclick: () => { closePop(); if(path.startsWith('https://'))window.open(path,'_blank','noopener');else navigate(path) } }, icon(ic), label, key === 'chat' && chatBadge()))),
-  { key: 'mobilepages', align: 'left', cls: 'sheet' })
+  const nav = h('nav', { class: 'mobile-more mobile-pages', 'aria-label': '切换页面' }, pages.map(([key, label, ic, path]) =>
+    h('a', { class: 'mobile-more-item' + (cur === key ? ' on' : ''), href: path, 'data-link': '',
+      'aria-current': cur === key ? 'page' : null, onclick: closePop }, icon(ic), label, key === 'chat' && chatBadge())))
+  const pop = openPop(anchor, nav, { key: 'mobilepages', align: 'left', cls: 'sheet' })
+  if (!pop) return
+  pop.setAttribute('aria-label', '切换页面')
+  anchor.setAttribute('aria-expanded', 'true')
+  POP.cleanup = () => anchor.setAttribute('aria-expanded', 'false')
+  focusOverlayTarget(nav.querySelector('[aria-current="page"]') || nav.firstElementChild)
 }
 function mobileSearch(anchor) {
   const input=h('input',{class:'input',type:'search','aria-label':'搜索帖子和标签',placeholder:'搜索帖子和标签',value:new URLSearchParams(location.search).get('q') || ''})
@@ -3141,13 +3194,21 @@ function notifSettings(list, back) {
   }).catch(()=>{if(host.isConnected)host.textContent='设备通知设置加载失败，请重新打开。'})
 }
 
-function markNav() {
-  const p = location.pathname
-  const cur = p === '/' || p.startsWith('/t/') || p.startsWith('/u/') ? 'wall'
+function navSection(p) {
+  return p === '/' || p.startsWith('/t/') || p.startsWith('/u/') ? 'wall'
     : p.startsWith('/series') || p.startsWith('/s/') ? 'series'
       : p.startsWith('/huancai') ? 'huancai' : p.startsWith('/novels') ? 'novels' : p.startsWith('/nsfw') ? 'nsfw' : p.startsWith('/chat') || p.startsWith('/dm') ? 'chat' : p.startsWith('/road') ? 'road' : p.startsWith('/bottles') ? 'bottles' : p.startsWith('/autumn') ? 'autumn' : p.startsWith('/dou') ? 'dou' : p.startsWith('/draw') ? 'draw' : p.startsWith('/farm') ? 'farm' : p.startsWith('/pets') ? 'pets' : p.startsWith('/manor') ? 'manor' : p.startsWith('/me') ? 'me' : ''
+}
+function markNav() {
+  const p = location.pathname
   if (p.startsWith('/m/')) return
-  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === cur))
+  const cur = navSection(p)
+  document.querySelectorAll('[data-nav]').forEach((a) => {
+    const current = a.dataset.nav === cur
+    a.classList.toggle('on', current)
+    if (current) a.setAttribute('aria-current', 'page')
+    else a.removeAttribute('aria-current')
+  })
   const login = document.querySelector('#actions .btn-login')
   if (login) login.href = loginHref()
   const title=document.getElementById('mobile-page-title')
@@ -4207,8 +4268,8 @@ function renderCommunityHub() {
           const work = feedbackWork(skinId, source)
           if (work) navigate(communityHref('feedback', { compose: 1, ...work }))
         },
-        onWear() {
-          if (panel.isConnected && requireLogin('佩戴社区装扮')) meSettings('deco', null, 'community')
+        onWear(skinId) {
+          if (panel.isConnected && requireLogin('佩戴社区装扮')) meSettings('deco', null, 'community', skinId)
         },
       })
     } catch (err) {
@@ -4496,7 +4557,7 @@ function roadGithubNotice(attempt) {
 }
 
 function roadGithubForm(item, paint, linkOnly) {
-  const panel = openModalShell('road-form')
+  const panel = openModalShell('road-form', linkOnly ? '关联已有 Issue' : '关联 GitHub')
   const modal = S.modal
   modal.kind = 'road-github'
   const last = roadGithub.get(item.id)?.payload
@@ -4578,7 +4639,7 @@ async function roadComments(it, box, btn, cnt) {
   } catch (e) { box.replaceChildren(h('p', { class: 'muted sm' }, e.message)) }
 }
 function roadForm(done, work) {
-  const panel = openModalShell('road-form')
+  const panel = openModalShell('road-form', '提一条')
   const modal = S.modal
   modal.kind = 'road-form'
   let kind = 'feature'
@@ -5776,7 +5837,7 @@ document.addEventListener('contextmenu', (e) => {
 })
 function imageMenu(m, i, e) {
   const doc = e.target.ownerDocument
-  const anchor = { ownerDocument: doc, getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }
+  const anchor = { ownerDocument: doc, contextElement: e.target, getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }
   const imgs = m.images?.length ? m.images : [{ u: m.image }]
   const im = imgs[i] || imgs[0]
   const url = im.v || im.o || im.u
@@ -5799,7 +5860,7 @@ function updateChatBlurNote(cell) {
 }
 function chatMediaMenu(media, e, openMedia, openMessage, copyMessage) {
   const doc = e.target.ownerDocument
-  const anchor = { ownerDocument: doc, getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }
+  const anchor = { ownerDocument: doc, contextElement: e.target, getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) }
   const url = media.v || media.o || media.u
   const item = (label, ic, fn) => h('button', { class: 'menu-item', type: 'button', onclick: () => { closePop(); fn() } }, icon(ic), label)
   openPop(anchor, h('div', { class: 'menu-list cm-media-menu' },
@@ -5835,7 +5896,7 @@ async function openEdit(m0) {
   let m
   try { m = (await api(`/memes/${m0.id}`)).meme } catch (e) { return toast(e.message, 'err') }
   if (!m.can_manage) return toast('只能编辑自己发的图', 'err')
-  const shell = openModalShell('compose-panel' + (m.kind === 'text' ? ' text-compose' : ''))
+  const shell = openModalShell('compose-panel' + (m.kind === 'text' ? ' text-compose' : ''), `编辑 No.${m.id}`)
   S.modal.clean?.forEach((fn) => fn())
   S.modal.clean = []
   S.modal.kind = 'edit'
@@ -5921,7 +5982,7 @@ function openCompose(opts) {
   const withPuzzle = opts?.puzzle === true
   if (!requireLogin('分享图片')) return
   if (S.me.trust_level < S.minPostTL) return toast(`发图需要 linux.do 信任等级 ≥ ${S.minPostTL}`, 'err')
-  const shell = openModalShell('compose-panel')
+  const shell = openModalShell('compose-panel', withPuzzle ? '发一张解密图' : '发图')
   S.modal.kind = 'compose'
   // 上次点了「保留草稿」：整块 DOM 原样放回来，文件、上传进度、文字都还在
   if (S.composeDraft && S.composeDraft.puzzle === withPuzzle) {
@@ -6086,7 +6147,7 @@ function composeKind(cur, dirty) {
 function openShareCompose(initial = '') {
   if (!requireLogin('发帖')) return
   if (S.me.trust_level < S.minPostTL) return toast(`发帖需要 linux.do 信任等级 ≥ ${S.minPostTL}`, 'err')
-  const shell=openModalShell('compose-panel text-compose');S.modal.kind='compose'
+  const shell=openModalShell('compose-panel text-compose', '分享链接');S.modal.kind='compose'
   if (!initial && S.shareDraft) { const d=S.shareDraft;S.shareDraft=null;shell.replaceChildren(d.el);S.modal.guard=d.guard;d.resume();d.focus();return }
   const panel=h('div',{class:'compose-wrap'}), input=h('textarea',{class:'input',rows:3,maxlength:10000,placeholder:'粘贴分享链接或整段分享文案'}), status=h('p',{class:'muted sm',role:'status'})
   const title=h('input',{class:'input',maxlength:80,placeholder:'标题（选填）'}),content=h('textarea',{class:'input',rows:5,maxlength:10000,placeholder:'读取后可编辑正文'}), preview=h('div',{class:'cm-social-media'}),tags=tagPicker(),spoiler=h('input',{type:'checkbox'})
@@ -6132,7 +6193,7 @@ function openShareCompose(initial = '') {
 function openTextCompose() {
   if (!requireLogin('发帖')) return
   if (S.me.trust_level < S.minPostTL) return toast(`发帖需要 linux.do 信任等级 ≥ ${S.minPostTL}`, 'err')
-  const shell = openModalShell('compose-panel text-compose')
+  const shell = openModalShell('compose-panel text-compose', '发文字')
   S.modal.kind = 'compose'
   if (S.textDraft) {
     const d = S.textDraft
@@ -6397,29 +6458,164 @@ function fmtBar(ta, { preview = true } = {}) {
 
 // ---------- 弹窗 ----------
 
+// 弹层与挂在 body 上的子浮层共享焦点范围。只移除这里加上的 inert。
+const overlayScopes = []
+const overlayInert = new Set()
+const popAnchor = (anchor) => anchor?.contextElement || anchor
+const overlayTabSelector = 'button, input, select, textarea, a[href], summary, iframe, audio[controls], video[controls], [contenteditable], [tabindex]'
+const nativeOverlaySelector = 'dialog:modal, dialog.site-ask[open]'
+const nativeOverlay = () => document.querySelector(nativeOverlaySelector)
+const globalOverlay = () => document.querySelector('body > .alp-wrap') || BOSS
+const topOverlay = () => overlayScopes.at(-1)
+function focusOverlayTarget(el) {
+  if (!el?.isConnected || el === el.ownerDocument.body || el.closest?.('[inert]') || !el.getClientRects().length) return false
+  el.focus?.({ preventScroll: true })
+  return el.ownerDocument.activeElement === el
+}
+function overlayRoots(scope) {
+  const global = globalOverlay()
+  const roots = global ? [global] : [scope.root, ...scope.companions]
+  const split = !global && scope.split && document.body.classList.contains('chat-split')
+  const modal = String(!split)
+  if (scope.dialog && scope.dialog.getAttribute('aria-modal') !== modal) scope.dialog.setAttribute('aria-modal', modal)
+  if (split) roots.push(DOCK.el, SPLIT_EL)
+  const owns = (node) => node instanceof Node && roots.some((root) => root?.contains(node))
+  if (POP && owns(POP.scopeAnchor)) roots.push(POP.el)
+  for (const fp of FP_OPEN) if (owns(fp.input)) roots.push(fp.calendarContainer)
+  return roots.filter((root) => root?.isConnected)
+}
+function syncOverlay() {
+  const scope = topOverlay()
+  const next = new Set()
+  if (scope?.root.isConnected) {
+    const paths = new Map()
+    const roots = [...overlayRoots(scope), ...document.querySelectorAll(nativeOverlaySelector), document.getElementById('toast')].filter(Boolean)
+    for (let el of roots) {
+      if (roots.some((root) => root !== el && root.contains(el))) continue
+      while (el.parentElement && el !== document.body) {
+        const parent = el.parentElement
+        if (!paths.has(parent)) paths.set(parent, new Set())
+        paths.get(parent).add(el)
+        el = parent
+      }
+    }
+    for (const [parent, allowed] of paths) {
+      for (const el of parent.children) {
+        if (!allowed.has(el) && !el.matches('script, style, link')) next.add(el)
+      }
+    }
+  }
+  for (const el of overlayInert) {
+    if (next.has(el)) continue
+    el.inert = false
+    overlayInert.delete(el)
+  }
+  for (const el of next) {
+    if (el.inert) continue
+    el.inert = true
+    overlayInert.add(el)
+  }
+}
+function ensureOverlayFocus() {
+  const scope = topOverlay()
+  if (!scope?.root.isConnected || nativeOverlay() || globalOverlay()) return
+  const active = document.activeElement
+  if (active !== scope.fallback && overlayRoots(scope).some((root) => root.contains(active))) return
+  if (!focusOverlayTarget(scope.initial?.())) focusOverlayTarget(scope.fallback)
+}
+const overlayObserver = new MutationObserver(() => {
+  syncOverlay()
+  ensureOverlayFocus()
+})
+function watchOverlay() {
+  overlayObserver.disconnect()
+  const root = topOverlay()?.root
+  if (!root?.isConnected) return
+  overlayObserver.observe(root, { childList: true, subtree: true })
+  for (let el = root.parentElement; el; el = el.parentElement) {
+    if (el === document.body) {
+      overlayObserver.observe(el, { childList: true, attributes: true, attributeFilter: ['class'] })
+      break
+    }
+    overlayObserver.observe(el, { childList: true })
+  }
+}
+function holdOverlay(root, {
+  initial, fallback = root, trigger = document.activeElement, companions = [], dialog, split = false, escape,
+} = {}) {
+  fallback.tabIndex = -1
+  const scope = { root, initial, fallback, companions, dialog, split, escape }
+  overlayScopes.push(scope)
+  watchOverlay()
+  syncOverlay()
+  queueMicrotask(ensureOverlayFocus)
+  return (restore = true, target = trigger) => {
+    const i = overlayScopes.indexOf(scope)
+    if (i < 0) return
+    const wasTop = scope === topOverlay()
+    overlayScopes.splice(i, 1)
+    watchOverlay()
+    syncOverlay()
+    const next = topOverlay()
+    if (!wasTop || !restore) return
+    queueMicrotask(() => {
+      if (next !== topOverlay() || nativeOverlay() || globalOverlay()) return
+      const active = document.activeElement
+      if (active !== document.body && active !== next?.fallback && !root.contains(active)) return
+      if (focusOverlayTarget(target)) return
+      if (next) ensureOverlayFocus()
+      else focusOverlayTarget(main)
+    })
+  }
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.defaultPrevented || !topOverlay() || nativeOverlay()) return
+  const roots = overlayRoots(topOverlay())
+  const tabStops = [...new Set(roots.flatMap((root) => {
+    const items = [...root.querySelectorAll(overlayTabSelector)]
+    if (root.matches(overlayTabSelector)) items.unshift(root)
+    return items.filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') &&
+      el.getClientRects().length && getComputedStyle(el).visibility === 'visible')
+  }))].sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
+  const active = document.activeElement
+  const edge = e.shiftKey ? tabStops[0] : tabStops.at(-1)
+  if (edge && active !== edge && roots.some((root) => root.contains(active))) return
+  e.preventDefault()
+  if (!focusOverlayTarget(e.shiftKey ? tabStops.at(-1) : tabStops[0])) ensureOverlayFocus()
+})
+document.addEventListener('close', (e) => {
+  if (!topOverlay() || !e.target.matches?.('dialog')) return
+  syncOverlay()
+  ensureOverlayFocus()
+}, true)
+
 function focusEditorOnOpen(input, panel) {
   if (innerWidth > 760) input.focus({ preventScroll: true })
   else panel.querySelector('[aria-label="关闭"]')?.focus({ preventScroll: true })
 }
 
-function openModalShell(cls) {
+function openModalShell(cls, label) {
   closePop()
   if (!S.modal) {
-    const body = h('div', { class: 'modal-panel' })
+    const body = h('div', { class: 'modal-panel', role: 'dialog', 'aria-modal': 'true' })
     const root = h('div', { class: 'modal', onclick: (e) => { if (e.target === root) requestClose() } }, body)
     body.addEventListener('scroll', closePop, { passive: true })
     document.body.append(root)
     document.body.classList.add('lock')
+    const releaseFocus = holdOverlay(root, {
+      dialog: body, fallback: body, split: true, initial: () => body.querySelector('button[aria-label="关闭"]'),
+    })
     requestAnimationFrame(() => root.classList.add('in'))
-    S.modal = { root, body }
+    S.modal = { root, body, releaseFocus }
   }
   S.modal.body.className = 'modal-panel ' + (cls || '')
+  S.modal.body.setAttribute('aria-label', label)
   return S.modal.body
 }
 
 function closeModal(viaUser) {
   if (!S.modal) return
-  const { root, kind } = S.modal
+  const { root, kind, releaseFocus } = S.modal
   if (viaUser && kind === 'meme') {
     // 从站内点进来的就后退，保留图廊滚动位置；直接打开链接的则回首页
     if (history.state?.inApp) history.back()
@@ -6432,6 +6628,8 @@ function closeModal(viaUser) {
   if (kind === 'edit') queueMicrotask(route)
   closePop()
   root.classList.remove('in')
+  root.inert = true
+  releaseFocus()
   document.body.classList.remove('lock')
   setTimeout(() => root.remove(), 180)
 }
@@ -6461,20 +6659,23 @@ async function requestClose() {
 const closeBtn = () => h('button', { class: 'btn-icon modal-close', 'aria-label': '关闭', onclick: () => requestClose() }, icon('close'))
 
 async function openMeme(id) {
-  const panel = openModalShell('detail-panel')
-  S.modal.kind = 'meme'
-  S.modal.memeId = id
+  const panel = openModalShell('detail-panel', `帖子 No.${id}`)
+  const modal = S.modal
+  modal.kind = 'meme'
+  modal.memeId = id
+  const current = () => S.modal === modal && modal.kind === 'meme' && modal.memeId === id
   panel.replaceChildren(h('div', { class: 'modal-loading' }, h('div', { class: 'spinner' })))
   let meme
   try {
     meme = (await api(`/memes/${id}`)).meme
   } catch (e) {
-    panel.replaceChildren(closeBtn(), emptyState('打不开', e.message))
+    if (current()) panel.replaceChildren(closeBtn(), emptyState('打不开', e.message))
     return
   }
-  if (!S.modal || S.modal.memeId !== id) return
+  if (!current()) return
   if (S.modal.prevTitle === undefined) S.modal.prevTitle = S.pageTitle
   setTitle(meme.title || snip(meme.content) || `第 ${meme.id} 张梗图`)
+  panel.setAttribute('aria-label', meme.title || `帖子 No.${id}`)
   renderDetail(panel, meme)
 }
 
@@ -8605,8 +8806,9 @@ async function openMasker(file, onDone) {
   keep.checked = localStorage.getItem('maskKeep') !== '0'
   keep.addEventListener('change', () => localStorage.setItem('maskKeep', keep.checked ? '1' : '0'))
   const keepRow = h('label', { class: 'mk-keep', title: '勾上：发出去后点一下图能看原图，再点恢复打码；不勾：原图不上传，谁都看不到' }, keep, '保留原图（点一下可看）')
-  const close = () => { root.remove(); bmp.close?.(); document.removeEventListener('keydown', onKey, true) }
+  const close = () => { root.remove(); releaseFocus(); bmp.close?.(); document.removeEventListener('keydown', onKey, true) }
   const onKey = (e) => {
+    if (!root.contains(e.target)) return
     if (e.key === 'Escape') { e.stopPropagation(); close() }
     if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); boxes.pop(); render() }
   }
@@ -8626,8 +8828,8 @@ async function openMasker(file, onDone) {
       segs, keepRow, undo, h('button', { class: 'btn btn-ghost sm', type: 'button', onclick: close }, '取消'), done),
     h('div', { class: 'mk-stage' }, cv))
   document.body.append(root)
+  const releaseFocus = holdOverlay(root, { initial: () => done })
   render()
-  done.focus()
 }
 
 // 输入框旁边的附件：聊天、飞书伪装、LINUX DO 回复共用
@@ -8964,6 +9166,8 @@ function packetAffectsBagBadge(message) {
   const packet = message.redpack
   return !!packet && !message.mine && packet.game !== 'free_guess' && !['guess', 'clues'].includes(packet.ldc_mode)
 }
+// 草稿正文按账号和群保留在当前页面，切换群或聊天面板时可以恢复。
+const chatTextDrafts = new Map()
 // 一个群的消息区 + 输入框：站内群聊页、飞书伪装、LINUX DO 聊天抽屉共用，外观由各自的 CSS 决定
 function chatPane(g, { onHead, targetDocument = document } = {}) {
   const st = { first: 0, last: 0, more: true, busy: false, olderFailed: false, since: 0, items: [], unreadAt: null, stick: true, done: false,
@@ -8972,6 +9176,8 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
   const userId = S.me?.id
   let historySince = 0, historyFloor = 0
   const positionKey = `${S.me?.id || 0}:${g.id}`
+  let textDraft = userId ? chatTextDrafts.get(positionKey) : undefined
+  const restoreDraft = Boolean(textDraft)
   let positionTimer = 0, lastPosition = null, readingRecovery = null
   let botPanel, botLoading, aiPanel, aiLoading, guessPanel, guessLoading, activityPanel, activityLoading, huancaiPanel, huancaiLoading, gamePanel, gameLoading, vipPanel, vipLoading, sideMode='', bagTimer=0, bagLast=0, bagBusy=false, bagQueued=false
   // BOT 空间（取代原来的猜词分屏）：群机器人相关消息在侧栏单独显示，见 /chat-bot-space.js
@@ -10083,6 +10289,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
   async function lost(e) {
     if (st.lost) return
     st.lost = true
+    chatTextDrafts.delete(positionKey)
     chatReads.reset(g.id)
     MEMBERS.delete(g.id)
     destroy()
@@ -10473,7 +10680,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
   // 编辑自己的消息：正文放进输入框，回车保存；Esc 或 × 取消，原来没发的草稿放回去
   const setEdit = (m, focus = true) => {
     if (m) {
-      if (!st.editing) st.draft = ta.value
+      if (!st.editing) { rememberTextDraft(); st.draft = ta.value }
       setReply(null)
       st.editing = m
       reply.hidden = false
@@ -10513,12 +10720,27 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     if (st.editing) setEdit(null)
     const cur = ta.value.trim()
     ta.value = cur ? cur + '\n' + m.body : m.body
+    rememberTextDraft()
     grow()
     ta.focus()
     ta.setSelectionRange(ta.value.length, ta.value.length)
     toast('已撤回', 'ok')
   }
   const ta = richInput({ placeholder: `发消息到 ${g.name}`, label: '消息' })
+  if (textDraft) ta.value = textDraft.text
+  function rememberTextDraft() {
+    if (!userId || !active() || st.lost || st.editing) return
+    const text = ta.value
+    if (text === (textDraft?.text || '')) return
+    if (text) {
+      textDraft = { text }
+      chatTextDrafts.set(positionKey, textDraft)
+    } else {
+      // 旧小窗清空输入时，不删掉主窗后来写的草稿。
+      if (chatTextDrafts.get(positionKey) === textDraft) chatTextDrafts.delete(positionKey)
+      textDraft = undefined
+    }
+  }
   let att = attachSlot('chat')
   function replyWaitingForRecovery() {
     if (!readingRecovery || !st.reply) return false
@@ -10559,7 +10781,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     }
   })
   const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px' }
-  ta.addEventListener('input', grow)
+  ta.addEventListener('input', () => { grow(); rememberTextDraft() })
   // 乐观发送：先在底部画一条「发送中」，输入框立刻清空可以接着打字；失败了给重试 / 撤回
   // only：直接发这段内容（表情包），不动输入框里写了一半的字和待发的图
   async function send(only) {
@@ -10607,7 +10829,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
     inflight.push(job)
     // 托盘交给这条消息，输入框换一个新的
     if (job.tray) swapTray()
-    if (!only) { ta.value = ''; grow() }
+    if (!only) { ta.value = ''; grow(); rememberTextDraft() }
     setReply(null)
     if (followSend && !st.followPaused) toBottom()
     else drawDown()
@@ -10640,7 +10862,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
           h('button', { class: 'btn-text', type: 'button', onclick: go }, '重试'),
           h('button', { class: 'btn-text', type: 'button', onclick: () => {
             job.settle()
-            if (!ta.value) { ta.value = body; grow() }
+            if (!ta.value) { ta.value = body; grow(); rememberTextDraft() }
           } }, '撤回到输入框'))
       } finally { job.busy = false }
     }
@@ -10817,6 +11039,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
   }
   function destroy() {
     if (st.destroyed) return
+    rememberTextDraft()
     if (active()) void chatReads.flush(g.id)
     drawLifetime.abort()
     savePosition()
@@ -10932,6 +11155,7 @@ function chatPane(g, { onHead, targetDocument = document } = {}) {
   }
   const chatColumn = h('div', { class:'cm-chat-column' }, noticeEl, rafflePin, stage, compose)
   const el = h('div', { class: 'cm-pane', 'data-chat-own-right': chatOwnRight() }, h('div',{class:'cm-guess-bar'},bagOpen,botOpen,S.me&&rollcallsOpen,S.me&&pollsOpen), chatColumn)
+  if (restoreDraft) targetDocument.defaultView.requestAnimationFrame(() => { if (active() && ta.isConnected) grow() })
   onRemoval(el,attachChatMediaScale(el,{uid:S.me?.id,scroller,list}))
   if(g.id===1){const invite=new URL(targetDocument.defaultView.location.href);if(['arena','drawing'].includes(invite.searchParams.get('game')))queueMicrotask(()=>{if(!st.destroyed)openGameMode(invite.searchParams.get('game'),invite.searchParams.get('room')||'')})}
   const syncBagReminder=(event)=>{
@@ -11575,7 +11799,7 @@ function chatMenu(m, pane, e) {
   // 位置当场记下来：菜单里点「转成帖子 / 加速」再开第二个弹层时，工具条已经收起，按钮量出来是 0,0（会跑到左上角）
   const r0 = btn ? btn.getBoundingClientRect() : { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }
   const box0 = { left: r0.left, right: r0.right, top: r0.top, bottom: r0.bottom }
-  const anchor = { ownerDocument: doc, getBoundingClientRect: () => box0 }
+  const anchor = { ownerDocument: doc, contextElement: e.target, getBoundingClientRect: () => box0 }
   // 触发菜单的那一份消息（同一条可能同时在主列表和历史层里）
   const host = e.target.closest?.(`[data-msg="${m.id}"]`) || doc.querySelector(`[data-msg="${m.id}"]`)
   const sel = String(doc.getSelection() || '').trim()
@@ -11773,7 +11997,7 @@ function boostPrompt(m, pane, anchor) {
     const anchor0 = anchor
     const r = anchor.getBoundingClientRect()
     const box = { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
-    anchor = { ownerDocument: anchor.ownerDocument, getBoundingClientRect: () => (anchor0.isConnected && anchor0.offsetParent ? anchor0.getBoundingClientRect() : box) }
+    anchor = { ownerDocument: anchor.ownerDocument, contextElement: anchor, getBoundingClientRect: () => (anchor0.isConnected && anchor0.offsetParent ? anchor0.getBoundingClientRect() : box) }
   }
   const old = m.boosts?.find((b) => b.mine)?.text || ''
   const input = h('input', { class: 'input', maxlength: BOOST_MAX, value: old, placeholder: `自己写一句（${BOOST_MAX} 字内）`, enterkeyhint: 'send', 'aria-label': '回应' })
@@ -12019,19 +12243,24 @@ function chatGalleryDock(workspace) {
   GF.mounted++
   gfStartPolling()
   const mobile = matchMedia('(max-width: 760px)')
-  let collapsed = gfPref('collapsed', '0') === '1', drawer = false
+  let collapsed = gfPref('collapsed', '0') === '1', drawer = false, releaseDrawer
   const size = () => gfPref('size', 'm')
-  const panel = h('aside', { class: 'gf-panel', 'aria-label': '图廊分栏' })
-  const rail = h('button', { class: 'gf-rail', type: 'button', title: '展开图廊分栏', 'aria-label': '展开图廊分栏', onclick: () => setCollapsed(false) })
-  const handle = h('button', { class: 'gf-handle', type: 'button', 'aria-label': '打开图廊', onclick: () => setDrawer(true) })
-  const scrim = h('div', { class: 'gf-scrim', onclick: () => setDrawer(false) })
+  const panel = h('aside', { class: 'gf-panel', id: 'chat-gallery-dock', 'aria-label': '图廊分栏', inert: mobile.matches })
+  const rail = h('button', { class: 'gf-rail', type: 'button', title: '展开图廊分栏', 'aria-label': '展开图廊分栏',
+    onclick: () => { setCollapsed(false); focusOverlayTarget(closeBtn) } })
+  const handle = h('button', { class: 'gf-handle', type: 'button', 'aria-label': '打开图廊', 'aria-expanded': 'false',
+    'aria-controls': panel.id, 'aria-haspopup': 'dialog', onclick: () => setDrawer(true) })
+  const scrim = h('div', { class: 'gf-scrim', 'aria-hidden': 'true', onclick: () => setDrawer(false) })
   const list = h('div', { class: 'gf-list', tabindex: 0, 'aria-label': '近期帖子' })
   const tabs = h('div', { class: 'gf-tabs', role: 'tablist' })
   const tagRow = h('div', { class: 'gf-tagrow' })
   const freshBtn = h('button', { class: 'gf-fresh', type: 'button', hidden: true, onclick: () => { list.scrollTop = 0; gfLoad() } })
   const undoBar = h('div', { class: 'gf-undo', hidden: true })
   const optsBtn = h('button', { class: 'btn-icon ghost sm', type: 'button', title: '显示设置', 'aria-label': '显示设置', 'data-pop': 'gfopts', onclick: (e) => openPop(e.currentTarget, optsPanel(), { key: 'gfopts', align: 'right' }) }, icon('gear'))
-  const closeBtn = h('button', { class: 'btn-icon ghost sm gf-collapse', type: 'button', onclick: () => mobile.matches ? setDrawer(false) : setCollapsed(true) })
+  const closeBtn = h('button', { class: 'btn-icon ghost sm gf-collapse', type: 'button', onclick: () => {
+    if (mobile.matches) setDrawer(false)
+    else { setCollapsed(true); focusOverlayTarget(rail) }
+  } })
   const hiddenLink = h('button', { class: 'btn-text sm', type: 'button', title: '我标记为不喜欢的帖子，可以恢复', onclick: () => { GF.view = GF.view === 'hidden' ? 'unread' : 'hidden'; list.scrollTop = 0; gfLoad() } })
   const viewBar = h('div', { class: 'gf-viewbar', hidden: true })
   // 批量已阅：今天发的 / 7 天前发的 / 近 14 天全部
@@ -12080,12 +12309,26 @@ function chatGalleryDock(workspace) {
     closeBtn.setAttribute('aria-label', closeBtn.title)
     syncAuto()
   }
-  function setDrawer(v) {
+  function setDrawer(v, target = handle) {
+    if (v === drawer) return
     drawer = v
     queueMicrotask(draw)
     workspace.classList.toggle('gf-drawer', v)
-    if (v && (GF.fresh || Date.now() - GF.at > 60000)) gfLoad()
-    if (v) setTimeout(() => list.focus({ preventScroll: true }), 50)
+    handle.setAttribute('aria-expanded', String(v))
+    panel.inert = mobile.matches && !v
+    if (v) {
+      panel.setAttribute('role', 'dialog')
+      panel.setAttribute('aria-modal', 'true')
+      releaseDrawer = holdOverlay(panel, { initial: () => list, companions: [scrim], escape: () => setDrawer(false) })
+      if (GF.fresh || Date.now() - GF.at > 60000) gfLoad()
+    } else {
+      const anchor = POP?.scopeAnchor
+      if (anchor instanceof Node && panel.contains(anchor)) closePop()
+      panel.removeAttribute('role')
+      panel.removeAttribute('aria-modal')
+      releaseDrawer?.(true, target)
+      releaseDrawer = null
+    }
     syncAuto()
   }
   // 滚动播放：复用一句回应条的 autoScroll（悬停 / 触摸 / 聚焦时暂停，到底回到顶部）
@@ -12123,9 +12366,20 @@ function chatGalleryDock(workspace) {
   }
   handle.addEventListener('touchstart', swipeStart, { passive: true }); handle.addEventListener('touchend', swipeEnd(true))
   panel.addEventListener('touchstart', swipeStart, { passive: true }); panel.addEventListener('touchend', swipeEnd(false))
-  const onKey = (e) => { if (e.key === 'Escape' && drawer && !S.viewer && !POP) setDrawer(false) }
-  document.addEventListener('keydown', onKey)
-  const onMq = () => { setCollapsed(collapsed); if (!mobile.matches) setDrawer(false) }
+  let lastGalleryFocus = null
+  const inGallery = (el) => panel.contains(el) || el === handle || el === rail
+  const onFocus = (e) => { lastGalleryFocus = inGallery(e.target) ? e.target : null }
+  document.addEventListener('focusin', onFocus)
+  const onMq = () => {
+    const active = document.activeElement === document.body ? lastGalleryFocus : document.activeElement
+    setCollapsed(collapsed)
+    if (drawer) {
+      setDrawer(false, collapsed ? rail : panel.contains(active) ? active : closeBtn)
+      return
+    }
+    panel.inert = mobile.matches
+    if (active && inGallery(active)) focusOverlayTarget(mobile.matches ? handle : collapsed ? rail : closeBtn)
+  }
   mobile.addEventListener('change', onMq)
   let lastKey = '', drawnView = ''
   function draw() {
@@ -12193,7 +12447,8 @@ function chatGalleryDock(workspace) {
   onPageLeave(() => {
     GF.onChange.delete(draw); GF.mounted = Math.max(0, GF.mounted - 1); GF.holdAuto = null
     if (!GF.mounted) gfStopPolling()
-    document.removeEventListener('keydown', onKey); mobile.removeEventListener('change', onMq)
+    document.removeEventListener('focusin', onFocus); mobile.removeEventListener('change', onMq)
+    releaseDrawer?.(false)
     workspace.classList.remove('gf-drawer')
     syncTab()
   })
@@ -12479,7 +12734,7 @@ function groupFiles(g) {
 }
 
 async function chatRankPanel(g) {
-  const panel = openModalShell('group-panel chat-rank-panel')
+  const panel = openModalShell('group-panel chat-rank-panel', '水群榜')
   S.modal.kind = 'chat-rank'
   const close = () => closeModal(false)
   const periodBox = h('div', { class: 'chat-rank-options', 'aria-label': '水群榜周期' })
@@ -12585,7 +12840,7 @@ function anonSettingsSection(g) {
   return box
 }
 async function groupPanel(g, { outside, section, memberSort = 'online' } = {}) {
-  const panel = openModalShell('group-panel group-settings-panel')
+  const panel = openModalShell('group-panel group-settings-panel', `${g.name || '群聊'}设置`)
   S.modal.kind = 'group'
   const viewToken = Symbol('group-settings')
   S.modal.groupView = viewToken
@@ -12933,7 +13188,7 @@ function userPicker() {
 
 function groupCreate() {
   if (!CHAT.canCreate) return toast('只有管理员能建群')
-  const panel = openModalShell('group-panel')
+  const panel = openModalShell('group-panel', '新建群组')
   S.modal.kind = 'group'
   const name = h('input', { class: 'input', maxlength: 20, placeholder: '比如：摸鱼小分队' })
   const picker = userPicker()
@@ -14366,12 +14621,13 @@ document.addEventListener('keyup', (e) => { FISH?.onKey(e, false) })
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     // 原生弹窗优先处理关闭，不能被双击 Escape 的老板键截走。
-    if (document.querySelector('dialog[open]')) { escAt = -Infinity; return }
+    if (document.querySelector('dialog[open], body > .alp-wrap')) { escAt = -Infinity; return }
     const t = performance.now()
-    if (t - escAt < 450) { escAt = -Infinity; toggleBoss(); e.preventDefault(); return }
+    const closingOverlay = !BOSS && (S.viewer || POP || S.modal || topOverlay()?.escape)
+    if (t - escAt < 450 && !closingOverlay) { escAt = -Infinity; toggleBoss(); e.preventDefault(); return }
     escAt = t
   }
-  if (BOSS) return
+  if (e.defaultPrevented || nativeOverlay() || globalOverlay()) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     if (LD) ldSearch()
@@ -14401,6 +14657,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   if (POP) closePop()
   else if (S.modal) requestClose()
+  else if (topOverlay()?.escape) { e.preventDefault(); topOverlay().escape() }
   else if (IM?.thread) imCloseThread()
   else if (LD?.comp && !LD.comp.el.hidden) LD.comp.hide()
   else if (LD?.chat) ldChatClose()
@@ -14419,17 +14676,19 @@ async function loadNotices() {
     bar.replaceChildren(...show.map((n) => {
       // 走马灯是一行：去掉 Markdown 标记，换行换成全角空格；点一下看完整的（带格式、帖子预览卡）
       const oneLine = mdPlain(n.body).replace(/\*\*/g, '').replace(/\s*\n\s*/g, '　')
+      const repeat = h('span', { class: 'nt-text', 'aria-hidden': 'true' }, linkify(oneLine))
+      repeat.querySelectorAll('a, button').forEach((el) => { el.tabIndex = -1 })
       const row = h('div', { class: 'notice ' + n.kind },
         h('span', { class: 'notice-tag' }, icon(n.kind === 'daily' ? 'calendar' : 'bell', 'i tiny'), n.kind === 'daily' ? '今日' : '公告'),
         // 文字框里走马灯：内容放两份首尾相接，滚到一半正好接上；鼠标放上去暂停
-        h('div', { class: 'notice-body', title: '点一下看完整公告', role: 'button', tabindex: '0', style: { '--dur': Math.max(10, Math.round(oneLine.length * 0.35)) + 's' },
-          onclick: (e) => { if (!e.target.closest('a, button')) noticeDetail(n) },
-          onkeydown: (e) => { if (e.key === 'Enter') noticeDetail(n) } },
+        h('div', { class: 'notice-body', style: { '--dur': Math.max(10, Math.round(oneLine.length * 0.35)) + 's' } },
+          h('button', { class: 'nt-open', type: 'button', title: '点一下看完整公告',
+            'aria-label': '查看完整公告：' + oneLine, onclick: () => noticeDetail(n) }),
           // 占位的一份撑出文字框宽度（短公告框就短），真正滚动的那条叠在上面
           h('span', { class: 'nt-text nt-size', 'aria-hidden': 'true' }, oneLine),
           h('div', { class: 'nt-track' },
             h('span', { class: 'nt-text' }, linkify(oneLine)),
-            h('span', { class: 'nt-text', 'aria-hidden': 'true' }, linkify(oneLine)))),
+            repeat)),
         h('button', { class: 'btn-icon ghost sm', type: 'button', 'aria-label': '关闭这条公告', title: '不再显示这条', onclick: () => {
           localStorage.setItem('noticeOff', JSON.stringify([...NOTICE_OFF(), n.id].slice(-50)))
           row.remove()
@@ -14440,18 +14699,18 @@ async function loadNotices() {
   } catch {}
 }
 function releaseNoticeDetail(body,title='系统更新',refresh=true) {
-  const panel=openModalShell('notice-detail');S.modal.kind='notice-detail'
+  const panel=openModalShell('notice-detail',title);S.modal.kind='notice-detail'
   panel.replaceChildren(h('header',{class:'compose-head'},h('h2',null,title),closeBtn()),h('div',{class:'ma-body notice-detail-body'},h('p',{style:'white-space:pre-line;overflow-wrap:anywhere'},body),refresh&&h('button',{class:'btn',type:'button',onclick:()=>location.reload()},'已保存，刷新当前界面')))
 }
 function noticeDetail(n) {
-  const panel = openModalShell('notice-detail')
+  const panel = openModalShell('notice-detail', n.kind === 'daily' ? '今日公告' : '网站公告')
   S.modal.kind = 'notice-detail'
   panel.replaceChildren(
     h('header', { class: 'compose-head' }, h('h2', null, n.kind === 'daily' ? '今日公告' : '网站公告', n.created_at && h('span', { class: 'muted' }, ' · ' + fmtTime(n.created_at))), closeBtn()),
     h('div', { class: 'ma-body notice-detail-body md' }, richBody(n.body, { md: true, inlineRefs: true })))
 }
 async function noticeAdmin() {
-  const shell = openModalShell('notice-admin')
+  const shell = openModalShell('notice-admin', '公告设置')
   S.modal.kind = 'notice'
   let kind = 'site'
   const day = pickDate(h('input', { class: 'input', type: 'date', 'aria-label': '哪一天' }))
@@ -14530,7 +14789,7 @@ const fpLoad = () => (fpP ||= new Promise((ok, no) => {
 // 面板开着时按 Esc 只收起面板，不要连弹窗一起关、也不算老板键的一次
 const FP_OPEN = new Set()
 addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !FP_OPEN.size) return
+  if (e.key !== 'Escape' || !FP_OPEN.size || nativeOverlay()) return
   FP_OPEN.forEach((fp) => fp.close())
   e.stopImmediatePropagation()
   e.preventDefault()
@@ -14568,6 +14827,7 @@ function fpAttach(input, kind, opts = {}) {
         : { dateFormat: 'Y-m-d', minDate: opts.min, maxDate: opts.max }),
       onOpen: (_, __, f) => {
         FP_OPEN.add(f)
+        syncOverlay()
         const box = f.calendarContainer
         box.classList.toggle('fp-touch', coarse)
         // 输入框靠屏幕边时，居中对齐的面板会伸出屏幕：往里挪回来，左右各留 8px
@@ -14577,7 +14837,7 @@ function fpAttach(input, kind, opts = {}) {
           if (dx) { box.style.left = (box.offsetLeft + dx) + 'px'; box.style.right = 'auto' }
         })
       },
-      onClose: (_, __, f) => FP_OPEN.delete(f),
+      onClose: (_, __, f) => { FP_OPEN.delete(f); syncOverlay() },
       onChange: (_, str) => opts.onChange?.(str, input),
     })
     fp.calendarContainer.classList.add('fp-jh', 'fp-jh-' + kind)
@@ -14612,7 +14872,7 @@ function limitTags(limits) {
 }
 async function officialTitleManager(username) {
   if (!S.me?.owner) return
-  const panel = openModalShell('official-title-manager')
+  const panel = openModalShell('official-title-manager', '授予称号')
   S.modal.kind = 'official-titles'
   const status = h('p', { class: 'muted', role: 'status' }, '加载中…')
   const grid = h('div', { class: 'ot-grid' })
@@ -14657,7 +14917,7 @@ async function officialTitleManager(username) {
   catch (e) { status.textContent = e.message }
 }
 async function memberAdmin(q0 = '') {
-  const panel = openModalShell('member-admin')
+  const panel = openModalShell('member-admin', '成员管理')
   S.modal.kind = 'members'
   const close = () => closeModal(false)
   const q = h('input', { class: 'input', type: 'search', placeholder: '搜用户名 / 名字，留空看最近活跃', value: q0, 'aria-label': '搜索成员' })
@@ -14823,8 +15083,8 @@ function imageAiSettings() {
     h('div', { class: 'set-save' }, save, retry), status)
 }
 
-function meSettings(section, initialTrial=null, initialDecoCategory) {
-  const panel = openModalShell('me-settings')
+function meSettings(section, initialTrial=null, initialDecoCategory, initialCommunitySkin) {
+  const panel = openModalShell('me-settings', '设置')
   S.modal.kind = 'settings'
   const close = () => closeModal(false)
   const avatarHost=h('div',null,h('button',{type:'button',class:'btn btn-ghost sm',onclick:loadAvatarEditor},'更换头像 · 支持动图'))
@@ -14877,7 +15137,7 @@ function meSettings(section, initialTrial=null, initialDecoCategory) {
         } catch (e) { toast(e.message, 'err') }
       } }, '保存资料')))],
     ['miniapp','小程序隐私','user',()=>{const host=h('section',{class:'set-sec'},h('p',{class:'muted'},'正在读取隐私设置…'));import('/miniapp-privacy.js?v=472f7fbf').then(({createMiniappPrivacySettings})=>{if(host.isConnected)host.replaceChildren(createMiniappPrivacySettings({h,api,toast}))}).catch(()=>{host.replaceChildren(h('p',null,'设置加载失败，请重新打开。'))});return host}],
-    ['deco', '装扮', 'sparkle', () => decoEditor(initialTrial, initialDecoCategory)],
+    ['deco', '装扮', 'sparkle', () => decoEditor(initialTrial, initialDecoCategory, initialCommunitySkin)],
     ['appearance', '外观', 'palette', () => h('section', { class: 'set-sec' }, h('h3', null, '深浅色'), themeControl())],
     ['ai', 'AI 小伙伴', 'sparkle', () => imageAiSettings()],
     ['badges', '徽章墙', 'trophy', () => h('section', { class: 'set-sec' }, h('h3', null, '徽章墙'),
@@ -14991,7 +15251,7 @@ const GUIDE = [
 ]
 function startGuide(force) {
   if (!force && (localStorage.getItem('guideDone') || !S.me)) return
-  const panel = openModalShell('guide')
+  const panel = openModalShell('guide', '欢迎来尽欢')
   S.modal.kind = 'guide'
   let i = 0
   const done = () => { localStorage.setItem('guideDone', '1'); closeModal(false); nsfwHint() }
@@ -15256,7 +15516,7 @@ function moyuSettings() {
     h('p', { class: 'muted sm' }, '这些数据（包括月薪）只存在这台设备的浏览器里，不会上传。网页在前台就算在摸鱼，开几个标签页也只算一份。'))
 }
 function moyuEdit() {
-  const panel = openModalShell('moyu-set')
+  const panel = openModalShell('moyu-set', '摸鱼助手设置')
   S.modal.kind = 'moyu-set'
   panel.replaceChildren(h('header', { class: 'compose-head' }, h('h2', null, '摸鱼助手设置'), closeBtn()),
     h('div', { class: 'ma-body' }, moyuSettings(), offworkSettings()))

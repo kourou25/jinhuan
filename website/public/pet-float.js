@@ -512,7 +512,12 @@ export async function mountPetFloat({ user, api, navigate, toast }) {
         else navigate('/pets#battle')
       }),
       item('🏠', '站宠屋', () => { closeMenu(); navigate('/pets') }),
-      item('⤓', '收起', () => { closeMenu(); setFloatPrefs({ collapsed: true }) }),
+      item('⤓', '收起', () => {
+        closeMenu()
+        recalledInUpdates = false
+        if (floatPrefs().collapsed) sync()
+        else setFloatPrefs({ collapsed: true })
+      }),
       item('✕', '关闭悬浮', () => { closeMenu(); setFloatPrefs({ hidden: true }); toast?.('已关闭站宠悬浮，可在站宠屋重新打开') }, 'pf-menu-danger'),
     ].filter(Boolean))
     const credit = node('p', 'pf-menu-credit', def.credit?.text || '')
@@ -669,14 +674,36 @@ export async function mountPetFloat({ user, api, navigate, toast }) {
   // ---------- 显示条件 ----------
   // 伪装（飞书 / LINUX DO）、老板键、站宠屋页面（页面里已有大宠物）时不出现。
   const blocked = () => !!document.documentElement.dataset.skin || document.documentElement.classList.contains('bossing') || location.pathname === '/pets'
+  const mobile = matchMedia('(max-width: 640px)')
+  const onMobileUpdates = () => mobile.matches && location.pathname === '/road' && new URLSearchParams(location.search).get('tab') === 'updates'
+  // 手机更新页默认收起站宠，召回按钮放在标题操作区，避免挡住正文和翻页按钮。
+  let recalledInUpdates = false
   function sync() {
     const prefs = floatPrefs()
-    const show = !prefs.hidden && !prefs.collapsed && !blocked()
-    tab.hidden = prefs.hidden || !prefs.collapsed || blocked()
+    const inUpdates = onMobileUpdates()
+    if (!inUpdates) recalledInUpdates = false
+    const recallHost = inUpdates ? document.querySelector('.community-hub-actions') : null
+    const tabParent = recallHost || document.body
+    if (tab.parentElement !== tabParent) tabParent.append(tab)
+    tab.classList.toggle('pf-tab-inline', !!recallHost)
+    const collapsed = recallHost ? !recalledInUpdates : prefs.collapsed
+    const unavailable = prefs.hidden || blocked()
+    const show = !unavailable && !collapsed
+    tab.hidden = unavailable || !collapsed
     if (show === !root.hidden) return
     root.hidden = !show
     if (!show) {
       closeMenu()
+      if (recallHost) {
+        closePicker()
+        if (press) {
+          const { id, timer } = press
+          press = null
+          clearTimeout(timer)
+          if (hit.hasPointerCapture(id)) hit.releasePointerCapture(id)
+          root.classList.remove('dragging')
+        }
+      }
       clearTimers()
       clearTimeout(whisperTimer)
       if (mode !== 'sleep') mode = 'auto'
@@ -689,10 +716,20 @@ export async function mountPetFloat({ user, api, navigate, toast }) {
     if (mode === 'sleep') play(byName.get(def.roles.sleep?.loop) || idle(), { loop: true })
     else dwell(2, 5)
   }
-  tab.addEventListener('click', () => setFloatPrefs({ collapsed: false }))
+  tab.addEventListener('click', () => {
+    if (tab.classList.contains('pf-tab-inline')) {
+      recalledInUpdates = true
+      sync()
+      if (!root.hidden) hit.focus({ preventScroll: true })
+    } else setFloatPrefs({ collapsed: false })
+  })
   addEventListener('petfloatprefs', sync)
-  addEventListener('jh:route', () => setTimeout(sync))
+  addEventListener('jh:route', () => {
+    if (!onMobileUpdates()) recalledInUpdates = false
+    setTimeout(sync)
+  })
   addEventListener('popstate', () => setTimeout(sync))
+  mobile.addEventListener('change', sync)
   new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ['data-skin', 'class'] })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { clearTimers(); player.pause(); void flushPet() }

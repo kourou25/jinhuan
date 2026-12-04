@@ -2585,6 +2585,7 @@ html:is([data-bubble-motion=pause],[data-page-hidden=true]) :is(.cskin-title-aur
  .chat-workspace > .gf-panel { position:fixed;z-index:70;top:0;right:0;bottom:0;width:min(88vw,380px);margin:0;border-radius:14px 0 0 14px;border-right:0;
    transform:translateX(105%);transition:transform .22s ease-out;box-shadow:-8px 0 28px #0003;padding-bottom:env(safe-area-inset-bottom); }
  .chat-workspace.gf-drawer > .gf-panel { transform:none; }
+ body:has(.chat-workspace.gf-drawer) > .modal { z-index:75; }
  .chat-workspace.gf-drawer > .gf-scrim { display:block;position:fixed;inset:0;z-index:69;background:#0006; }
  .chat-workspace > .gf-handle { display:flex;flex-direction:column;align-items:center;gap:4px;position:fixed;z-index:40;right:0;top:38%;padding:8px 3px 8px 5px;border:1px solid var(--line);border-right:0;border-radius:10px 0 0 10px;background:var(--surface);color:var(--primary);box-shadow:-2px 2px 8px #0002;font-size:11px; }
  .gf-handle span { writing-mode:vertical-rl;letter-spacing:2px; }
