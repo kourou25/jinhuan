@@ -7,7 +7,7 @@ import {
   computePackFloorPrice, type PackDef, type Rarity, type ThemeKey,
 } from './draw-data'
 import {
-  DrawGameError, JINHUAN_USER_PALETTES, cleanSafeImgUrl, parseCustomTalents,
+  DrawGameError, JINHUAN_USER_PALETTES, claimDrawImageUploads, parseCustomTalents, validateSafeImgUrl,
   type MemberCustomTalent,
 } from './draw'
 
@@ -30,7 +30,7 @@ const cleanRarity = (raw: unknown, fb: Rarity = 'N'): Rarity => {
 }
 
 // draw.ts 和本文件互相引用，取值要等到调用时
-const cleanSafeUrl = (raw: unknown) => cleanSafeImgUrl(raw)
+const validateImgUrl = (raw: unknown, label: string, allowedOrigin?: string) => validateSafeImgUrl(raw, label, allowedOrigin)
 
 const cleanHex = (raw: unknown, fb: string) => {
   const s = String(raw ?? '').trim()
@@ -473,6 +473,7 @@ export async function saveCustomCard(
   isAdmin: boolean,
   input: Record<string, unknown>,
   t: number,
+  allowedOrigin?: string,
 ): Promise<CustomCardView> {
   const editId = typeof input.id === 'string' && input.id.startsWith('cc_') ? input.id.trim() : ''
   let existing: CustomCardRow | null = null
@@ -508,8 +509,9 @@ export async function saveCustomCard(
   const blurb = cleanText(input.blurb, 80)
   const quote = cleanText(input.quote, 80)
   const bgTheme = VALID_THEMES.has(input.bg_theme as ThemeKey) ? (input.bg_theme as ThemeKey) : 'world'
-  const customBg = cleanSafeUrl(input.custom_bg)
-  const customAvatar = cleanSafeUrl(input.custom_avatar)
+  const customBg = validateImgUrl(input.custom_bg, '自定义背景图', allowedOrigin)
+  const customAvatar = validateImgUrl(input.custom_avatar, '自定义头像 / 立绘', allowedOrigin)
+  await claimDrawImageUploads(db, uid, [customBg, customAvatar])
   const pIdxRaw = Number(input.palette_idx)
   const paletteIdx = Number.isInteger(pIdxRaw) && pIdxRaw >= 0 && pIdxRaw < JINHUAN_USER_PALETTES.length ? pIdxRaw : -1
 
@@ -820,6 +822,12 @@ export async function buyMarketPack(
     slotWindowStart = row.window_start
     oldBoughtJson = row.bought_json
     nextBoughtJson = JSON.stringify([...bought, p.marketSlotIdx])
+  } else {
+    const isAlwaysDirect = pack.id === 'mix-basic' || pack.id === 'legend-pack'
+    const isOwnCustom = 'is_custom' in pack && pack.is_custom && pack.creator_user_id === p.uid
+    if (!isAlwaysDirect && !isOwnCustom) {
+      throw new DrawGameError('这款卡包需要在「市场」随机 6 包货架刷出后才能购买', 409)
+    }
   }
 
   await ensureCoinWallet(db, p.uid, p.t)

@@ -2,7 +2,8 @@
    数值来源：100bcards style.css（v1 深色 → v3 白桌面 → v4/v5/v6/v8 逐层覆盖，以文件末尾为准）。
    命名统一加 dr- 前缀以隔离尽欢主站样式；卡牌内部使用 cqi 容器单位，缩放行为与原站一致。 */
 
-.page:has(> .dr-stage-root){max-width:none!important;padding:0!important;margin:0!important}
+.page:has(> .dr-stage-root){max-width:none!important;width:100%!important;padding:0!important;margin:0!important;overflow-x:clip}
+html:has(.dr-stage-root),body:has(.dr-stage-root){overflow-x:clip}
 
 .dr-stage-root{
   /* 原站 --ch：卡牌高度上限，同时决定卡牌宽度（--ch / 2） */
@@ -18,9 +19,9 @@
   --dr-holo:linear-gradient(110deg,#ff3d7f,#ff9f0a,#f5c400,#18c98f,#2f9bff,#a855f7,#ff3d7f);
 
   position:relative;
-  width:100vw;
+  width:100%;
   min-height:calc(100dvh - var(--dr-top, 56px) - var(--dr-bottom, 0px));
-  margin:0 calc(50% - 50vw);
+  margin:0;
   display:flex;
   flex-direction:column;
   align-items:center;
@@ -70,7 +71,7 @@
 .dr-flash{position:fixed;inset:0;z-index:59;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 42%,#fff 0%,var(--glow2,#fff) 18%,var(--glow,#f2c56a) 40%,transparent 72%)}
 .dr-flash.go{animation:dr-flash-soft 1.1s ease-out both}
 @keyframes dr-flash-soft{0%{opacity:0}22%{opacity:.28}100%{opacity:0}}
-.dr-fx-canvas{position:fixed;inset:0;width:100vw;height:100dvh;z-index:60;pointer-events:none}
+.dr-fx-canvas{position:fixed;inset:0;width:100%;height:100%;z-index:60;pointer-events:none}
 .dr-fx-canvas[hidden]{display:none!important}
 /* UR / SSR 巨型文字与冲击环 */
 .dr-ur-splash{position:fixed;inset:0;z-index:61;display:grid;place-items:center;pointer-events:none;visibility:hidden;overflow:hidden}
@@ -152,7 +153,7 @@
 @keyframes dr-float{0%,100%{transform:translateY(6px)}50%{transform:translateY(-8px)}}
 .dr-pack-wrap.torn,.dr-pack-wrap.gripped{animation-play-state:paused}
 .dr-pack3d{position:absolute;left:-35%;top:-22%;width:170%;height:144%;pointer-events:none;filter:drop-shadow(0 16px 14px #3a2a1a3d)}
-.dr-ribbons-canvas{position:fixed;inset:0;width:100vw;height:100dvh;z-index:0;pointer-events:none}
+.dr-ribbons-canvas{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
 .dr-pouch{display:block;width:100%;height:100%;position:relative;background:none;border:0;padding:0;z-index:2;
   touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab;color:inherit}
 .dr-pouch.dragging{cursor:grabbing}
@@ -738,3 +739,10 @@
   .dr-pack-wrap{height:min(94%, 300px, calc((100vw - 80px) * 1.22))}
   .dr-pack3d{left:-35%;top:-22%;width:170%;height:144%}
 }
+
+/* 兜底：任何包含卡面的弹窗都按整屏展开，避免以后新增入口又被 80vh 裁掉 */
+.dr-dialog:has(.dr-result){
+  width:100%;max-width:none;height:100%;height:100dvh;max-height:none;margin:0;
+  border-radius:0;padding:10px 16px 0;overflow-y:auto;overflow-x:hidden;
+}
+.dr-dialog:has(.dr-result) .dr-dialog-head{padding-right:30px}

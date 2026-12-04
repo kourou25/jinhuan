@@ -368,8 +368,8 @@ export function drawCardForeground(canvas, card) {
   g.fillStyle = botGrad
   g.fillRect(0, H - 22, W, 22)
 
-  // 前景主角立绘（尽欢群像由高清圆形头像承担主体，此处画优雅底部光环；其他主题画精细 16-bit Q 版角色）
-  if (card.theme === 'jinhuan') {
+  // 前景主角立绘（尽欢群像及带自定义头像的共创卡由高清圆形头像承担主体，此处画优雅底部光环；其他无头像卡画精细 16-bit Q 版角色）
+  if (card.theme === 'jinhuan' || card.avatar) {
     g.fillStyle = 'rgba(10,12,18,0.34)'
     g.beginPath(); g.ellipse(W / 2, H - 12, 26, 6, 0, 0, Math.PI * 2); g.fill()
     g.strokeStyle = card.rarity === 'UR' ? '#ffe066' : acc

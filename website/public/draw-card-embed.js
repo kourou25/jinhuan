@@ -35,7 +35,7 @@ export function drawChatCard(item, h, { onInspect } = {}) {
     const link = document.createElement('link')
     link.id = 'draw-styles'
     link.rel = 'stylesheet'
-    link.href = '/draw.css?v=20261204d'
+    link.href = '/draw.css?v=20261204g'
     document.head.append(link)
   }
   const href = `/draw?card=${item.cardId}`

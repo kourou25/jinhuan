@@ -1,7 +1,7 @@
 // 「抽一下」前端主模块：照 100bcards.com 的最终版「白桌面 + 印刷卡纸」重做卡面、卡包与分级演出。
 // 结构/动效移植点：卡牌 cqi 排版与 reveal-0..4、SSR 星光、UR 虹彩/全息膜、卡堆与左右滑动、WebGL 卡包撕口。
 import { serializeDrawCard } from '/draw-card-embed.js?v=20261204b'
-import { drawCardForeground, getThemeBackdropUrl, getPaperGrainDataUrl } from '/draw-art.js?v=20261204b'
+import { drawCardForeground, getThemeBackdropUrl, getPaperGrainDataUrl } from '/draw-art.js?v=20261204c'
 import { createPack3D, packThumbDataUrl, renderMiniPack } from '/draw-pack3d.js?v=20261204c'
 import { createDrawFx, TIER_COLORS, DOT_COLORS } from '/draw-fx.js?v=20261204b'
 import { avatarImage } from '/avatar-view.js?v=20261204b'
@@ -13,6 +13,29 @@ const SSR_EFFECT_END = 8400
 const UR_EFFECT_END = 10200
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const uuid = () => crypto.randomUUID?.() || ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16))
+
+// 规范化用户粘贴的站内图片地址（兼容复制完整同站地址 https://52dmeme.com/img/... 与 #av=... 裁剪参数）
+function normalizeLocalImgUrl(raw) {
+  let s = String(raw ?? '').trim()
+  if (!s) return ''
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s)
+      if (u.origin === location.origin && !u.search) s = u.pathname + u.hash
+    } catch { /* 保留原值让校验提示错误 */ }
+  }
+  return s
+}
+
+function isSafeLocalImgUrl(raw) {
+  const s = normalizeLocalImgUrl(raw)
+  if (!s) return true
+  if (s.includes('..') || s.includes('//')) return false
+  if (/^\/img\/a\/\d{4}\/\d{2}\/[a-f0-9]{24}\.(?:gif|webp|png|jpg)(?:#av=\d{1,4},\d{1,4},(?:0|90|180|270),[\d.]{1,8},[\d.]{1,8},[\d.]{1,8})?$/.test(s)) return true
+  if (/^\/img\/[A-Za-z0-9][A-Za-z0-9._\-/]*$/.test(s) && !/^\/img\/[dqx]\//.test(s)) return true
+  if (/^\/draw-bg\/[a-z]+\.webp$/.test(s)) return true
+  return false
+}
 
 // 轻量 WebAudio 合成音效（铝箔撕裂 + 分级稀有度和弦）
 function createAudio() {
@@ -204,7 +227,7 @@ function buildCardView(card, statNames, h, opts = {}) {
     bgEl,
     (() => { const cv = h('canvas', { class: 'dr-art-sprite', 'aria-hidden': 'true' }); drawCardForeground(cv, card); return cv })(),
   )
-  if (card.theme === 'jinhuan') {
+  if (card.theme === 'jinhuan' || card.avatar) {
     const initial = (card.name || '欢').slice(0, 1)
     let avNode
     if (card.avatar) {
@@ -452,15 +475,15 @@ function urMotes() {
 
 export async function inspectDrawCardDialog(cardId, { api, h, toast }) {
   if (!document.getElementById('draw-styles')) {
-    document.head.append(h('link', { id: 'draw-styles', rel: 'stylesheet', href: '/draw.css?v=20261204d' }))
+    document.head.append(h('link', { id: 'draw-styles', rel: 'stylesheet', href: '/draw.css?v=20261204g' }))
   }
   if (!document.getElementById('draw-ref-styles')) {
     document.head.append(h('link', { id: 'draw-ref-styles', rel: 'stylesheet', href: '/draw-ref.css?v=20261203f' }))
   }
   if (!document.getElementById('draw-ref-bridge')) {
-    document.head.append(h('link', { id: 'draw-ref-bridge', rel: 'stylesheet', href: '/draw-ref-bridge.css?v=20261204d' }))
+    document.head.append(h('link', { id: 'draw-ref-bridge', rel: 'stylesheet', href: '/draw-ref-bridge.css?v=20261204f' }))
   }
-  const d = h('dialog', { class: 'dr-dialog', 'aria-label': '卡牌详情' })
+  const d = h('dialog', { class: 'dr-dialog dr-card-sheet', 'aria-label': '卡牌详情' })
   const body = h('div', { class: 'dr-dialog-body' }, h('p', null, '正在取出卡面…'))
   d.append(
     h('div', { class: 'dr-dialog-head' }, h('h3', null, '抽一下 · 典藏卡'), h('button', { type: 'button', class: 'dr-dialog-close', 'aria-label': '关闭', onclick: () => d.close() }, '×')),
@@ -497,12 +520,23 @@ export async function mountDraw(main, ctx) {
   const root = h('section', { class: 'dr-stage-root' })
   root.style.setProperty('--dr-paper-tex', `url("${getPaperGrainDataUrl()}")`)
   const syncViewport = () => {
-    const top = document.querySelector('header.topbar')?.getBoundingClientRect().height || 56
+    const headerH = document.querySelector('header.topbar')?.getBoundingClientRect().height || 56
+    const rootTop = root.isConnected ? Math.round(root.getBoundingClientRect().top + window.scrollY) : headerH
+    const top = Math.max(headerH, rootTop)
     const mob = document.querySelector('.mobile-nav')
     const bot = mob && getComputedStyle(mob).display !== 'none' ? mob.getBoundingClientRect().height : 0
     root.style.setProperty('--dr-top', Math.round(top) + 'px')
     root.style.setProperty('--dr-bottom', Math.round(bot) + 'px')
   }
+  let syncRaf = 0
+  const scheduleSync = () => {
+    if (syncRaf || left) return
+    syncRaf = requestAnimationFrame(() => { syncRaf = 0; if (!left) syncViewport() })
+  }
+  const layoutObs = typeof MutationObserver === 'function'
+    ? new MutationObserver(scheduleSync)
+    : null
+  layoutObs?.observe(document.body, { childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] })
   let refitTimer = 0
   const onResize = () => {
     syncViewport()
@@ -514,6 +548,8 @@ export async function mountDraw(main, ctx) {
   onLeave(() => {
     left = true
     clearInterval(timer)
+    layoutObs?.disconnect()
+    if (syncRaf) cancelAnimationFrame(syncRaf)
     destroyPack3D()
     fx?.destroy()
     window.removeEventListener('resize', onResize)
@@ -576,6 +612,14 @@ export async function mountDraw(main, ctx) {
     const invSum = Object.values(home.inventory || {}).reduce((s, n) => s + Number(n || 0), 0)
     return Number(home.player?.free_packs || 0) + invSum
   }
+  const ownedPacksList = () => allPacks()
+    .filter((p) => ownedPackCount(p) > 0)
+    .sort((a, b) => {
+      if (a.id === 'mix-basic') return -1
+      if (b.id === 'mix-basic') return 1
+      return ownedPackCount(b) - ownedPackCount(a)
+    })
+  let emptyRefillSpan = null
   const COUNT_MULT = { 1: 1, 2: 2, 3: 2.85, 4: 3.7, 5: 4.5, 6: 5.3, 7: 6.1, 8: 6.9, 9: 7.7, 10: 8.5 }
   const UNIT_FLOOR = catalog.min_rarity_unit_price || { N: 200, R: 350, SR: 1200, SSR: 4500, UR: 15000 }
   const computePackFloor = (minR, count) => {
@@ -751,13 +795,14 @@ export async function mountDraw(main, ctx) {
     const lvs = (catalog.legend_claim_levels || [5, 10, 15, 20]).join(' / ')
     openModal('概率、市场与卡包共创规则', h('div', { style: 'font-size:13px;line-height:1.75' },
       h('p', { style: 'margin-top:0' }, `当前 ${home.player.level} 级基础掉率：N ${r.N}% · R ${r.R}% · SR ${r.SR}% · SSR ${r.SSR}% · UR ${r.UR}%（升级永久提升高稀有度掉率）。`),
-      h('p', null, `全明星基础包（定时免费领 / 200 D币直购）：大混池收录官方全主题、外群实名群友以及所有社区共创卡牌！每 ${Math.round(catalog.refill_seconds / 60)} 分钟自动恢复 1 包（上限 ${catalog.free_cap} 包）。`),
+      h('p', null, `全明星基础包（定时免费领 / 200 D币直购）：大混池收录官方全主题与尽欢卡池群友！每 ${Math.round(catalog.refill_seconds / 60)} 分钟自动恢复 1 包（上限 ${catalog.free_cap} 包）。`),
       h('p', null, `随机 6 包集市：每 ${mMin} 分钟自动轮换 6 款预制与社区共创卡包，每槽位每轮限购 1 次；也可花 ${mCost} D币立即换新货架。`),
       h('p', null, `传说棱镜包（保底 SSR+，UR ${l.UR}%+）：达到 Lv ${lvs} 时可在「市场」免费领取！璀璨鎏金包保底 SR+（SSR ${g.SSR}%+）。`),
+      h('p', null, `防重抽机制：每次抽到对应稀有度时，优先必出尚未拥有的新卡（同包多连优先不重复），直到该卡包当前稀有度的图鉴全部集齐为止。`),
       h('p', null, `全池共享 ${catalog.pity_ssr_limit} 抽小保底（当前 ${home.player.pity_ssr}/${catalog.pity_ssr_limit}）；卡包张数（如 1 / 3 / 5 / 10 张）由卡包自身属性决定。`),
-      h('p', null, `尽欢群像与卡包工坊：只收录主动加入卡池、且没有在 1 群开匿名的群友，默认不加入；随时可以退出，退出后已抽出的旧卡也会隐藏你的名字和头像。前往「创意工坊」可配置自己的 N~UR 卡面、新建/复制二创卡包。`),
+      h('p', null, `尽欢卡池与创意工坊：尽欢群友与站长默认加入尽欢卡池（不影响群聊匿名），随时可以一键退出；退出后已抽出的旧卡也会隐藏你的名字和头像。前往「创意工坊」可配置自己的 N~UR 卡面、新建/复制二创卡包。`),
       h('div', { style: 'margin-top:12px;padding-top:12px;border-top:1px solid #e6decb;display:flex;align-items:center;justify-content:space-between;gap:10px' },
-        h('span', { style: 'font-size:12px;color:#7a7080' }, home.player.opt_out ? '你当前不在尽欢群像卡池（默认不加入）' : '你已加入尽欢群像卡池'),
+        h('span', { style: 'font-size:12px;color:#7a7080' }, home.player.opt_out ? '你当前已退出尽欢群像卡池' : '你当前在尽欢群像卡池中'),
         h('button', {
           type: 'button', class: 'dr-sub-btn', style: 'box-shadow:inset 0 0 0 1px #d9cdb6;padding:6px 12px',
           onclick: async () => {
@@ -765,11 +810,11 @@ export async function mountDraw(main, ctx) {
               const next = !home.player.opt_out
               await api('/draw/opt-out', { method: 'PUT', body: { on: next } })
               home.player.opt_out = next
-              toast(next ? '已退出尽欢群像卡池' : '已加入尽欢群像卡池', 'ok')
+              toast(next ? '已退出尽欢群像卡池' : '已恢复加入尽欢群像卡池', 'ok')
               render()
             } catch (e) { toast(e.message, 'err') }
           },
-        }, home.player.opt_out ? '加入卡池' : '退出卡池')),
+        }, home.player.opt_out ? '恢复加入' : '退出卡池')),
     ))
   }
 
@@ -780,6 +825,9 @@ export async function mountDraw(main, ctx) {
       refillLeft--
       if (refillSpan && refillSpan.isConnected) {
         refillSpan.textContent = refillLeft > 0 ? `免费恢复 ${fmtCountdown(refillLeft)}` : '免费包已恢复！'
+      }
+      if (emptyRefillSpan && emptyRefillSpan.isConnected) {
+        emptyRefillSpan.textContent = refillLeft > 0 ? `⏱ 下次免费基础包 +1：${fmtCountdown(refillLeft)}` : '✨ 免费基础包已恢复！'
       }
       if (refillLeft === 0) {
         api('/draw/home').then((f) => { if (!left) { home = f; refillLeft = home.player.next_refill_in || 0; render() } }).catch(() => {})
@@ -800,16 +848,20 @@ export async function mountDraw(main, ctx) {
   main.replaceChildren(root)
   syncViewport()
 
-  // ---------- 开包 ----------
+  // ---------- 开包（主页只能撕开背包已有卡包，用完需回市场购买/领取） ----------
   async function triggerOpenPack(pack, pack3d, extraOpts = {}) {
     if (busy || chestBusy || swappingPack) return
-    const { marketSlotIdx = null, freeLegendLevel = null, forcePaid = false } = extraOpts
+    const { marketSlotIdx = null, freeLegendLevel = null } = extraOpts
     const isFreeLegend = freeLegendLevel != null
     const isMarketSlot = marketSlotIdx != null
-    const useFree = !isFreeLegend && !isMarketSlot && !forcePaid && pack.id === 'mix-basic' && home.player.free_packs > 0
-    const useInv = !isFreeLegend && !isMarketSlot && !forcePaid && !useFree && Number(home.inventory?.[pack.id] || 0) > 0
-    const needPay = !isFreeLegend && !useFree && !useInv
-    if (needPay && home.player.balance < pack.price) {
+    const useFree = !isFreeLegend && !isMarketSlot && pack.id === 'mix-basic' && home.player.free_packs > 0
+    const useInv = !isFreeLegend && !isMarketSlot && !useFree && Number(home.inventory?.[pack.id] || 0) > 0
+    if (!isFreeLegend && !isMarketSlot && !useFree && !useInv) {
+      toast(`背包里没有「${pack.name}」了，请先去「市场」购买或领取`, 'err')
+      pack3d?.snapBack()
+      return
+    }
+    if (isMarketSlot && home.player.balance < pack.price) {
       toast(`D币不足：需要 ${pack.price} D币，当前余额 ${home.player.balance} D币`, 'err')
       pack3d?.snapBack()
       return
@@ -941,7 +993,8 @@ export async function mountDraw(main, ctx) {
   }
 
   function stepPack(delta) {
-    const packs = allPacks()
+    const packs = ownedPacksList()
+    if (!packs.length) return
     const idx = Math.max(0, packs.findIndex((p) => p.id === selectedPackId))
     const next = (idx + delta + packs.length) % packs.length
     selectedPackId = packs[next].id
@@ -1066,33 +1119,22 @@ export async function mountDraw(main, ctx) {
     at(UR_EFFECT_END, () => { fxInst.dimTo(0); fxInst.rays.classList.remove('go') })
   }
 
-  // ---------- 主页中央 ----------
+  // ---------- 主页中央（仅展示背包实际拥有的卡包，抽完即消失，需去市场补货） ----------
   function renderHomeCenter(center) {
     destroyPack3D()
-    const rawPacks = allPacks()
-    // 背包已拥有的卡包优先排在托盘前面，方便从市场买完后一眼找到并撕开
-    const packs = [...rawPacks].sort((a, b) => {
-      if (a.id === 'mix-basic') return -1
-      if (b.id === 'mix-basic') return 1
-      const oa = ownedPackCount(a) > 0 ? 1 : 0
-      const ob = ownedPackCount(b) > 0 ? 1 : 0
-      return ob - oa
-    })
-    const pack = findPack(selectedPackId)
-    const customVerb = pack.actionVerb || null
-    const owned = ownedPackCount(pack)
+    const packs = ownedPacksList()
+    if (packs.length && !packs.some((p) => p.id === selectedPackId)) {
+      selectedPackId = packs[0].id
+    }
+    const pack = packs.find((p) => p.id === selectedPackId) || packs[0] || null
 
     if (batchCards && batchCards.length) {
       const card = batchCards[batchIdx]
       const verb = batchPack?.actionVerb || null
       const hasNext = batchIdx < batchCards.length - 1
       const againPack = batchPack || pack
-      const againOwned = ownedPackCount(againPack)
-      const againLabel = againOwned > 0
-        ? (verb ? `再${verb}一包 (余 ${againOwned})` : `再撕一包 (余 ${againOwned})`)
-        : verb
-          ? `再来${verb}${againPack.count > 1 ? ` ×${againPack.count}` : ''} · ${againPack.price} D币`
-          : `再来一包${againPack.count > 1 ? ` (${againPack.count}张)` : ''} · ${againPack.price} D币`
+      const againOwned = againPack ? ownedPackCount(againPack) : 0
+      const nextPackInBag = packs[0] || null
       const nextLabel = verb ? `${verb} (${batchIdx + 2}/${batchCards.length})` : `下一张 (${batchIdx + 2}/${batchCards.length})`
       const tier = TIER[card.rarity] ?? 0
       const doFlip = shouldFlipCard
@@ -1114,33 +1156,59 @@ export async function mountDraw(main, ctx) {
         },
       })
 
-      const cta = hasNext
-        ? h('button', {
-            type: 'button', class: 'dr-cta',
-            onclick: () => advanceCard(),
-          }, nextLabel, h('span', { class: 'dr-cta-arrow arrow', 'aria-hidden': 'true' },
-            h('span', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12 5l7 7-7 7"/></svg>' })))
-        : h('button', {
-            type: 'button', class: 'dr-cta',
-            onclick: () => { batchCards = null; fx.clear(); triggerOpenPack(againPack, null) },
-          }, againLabel, h('span', { class: 'dr-cta-arrow arrow', 'aria-hidden': 'true' },
-            h('span', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12 5l7 7-7 7"/></svg>' })))
+      const arrowIcon = h('span', { class: 'dr-cta-arrow arrow', 'aria-hidden': 'true' },
+        h('span', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12 5l7 7-7 7"/></svg>' }))
+
+      let cta
+      if (hasNext) {
+        cta = h('button', { type: 'button', class: 'dr-cta', onclick: () => advanceCard() }, nextLabel, arrowIcon)
+      } else if (againPack && againOwned > 0) {
+        const againLabel = verb ? `再${verb}一包 (余 ${againOwned})` : `再撕一包 (余 ${againOwned})`
+        cta = h('button', {
+          type: 'button', class: 'dr-cta',
+          onclick: () => { batchCards = null; fx.clear(); triggerOpenPack(againPack, null) },
+        }, againLabel, arrowIcon)
+      } else if (nextPackInBag) {
+        const nextBagCnt = ownedPackCount(nextPackInBag)
+        cta = h('button', {
+          type: 'button', class: 'dr-cta',
+          onclick: () => { selectedPackId = nextPackInBag.id; batchCards = null; fx.clear(); render() },
+        }, `换下一包 · ${nextPackInBag.name} (余 ${nextBagCnt})`, arrowIcon)
+      } else {
+        cta = h('button', {
+          type: 'button', class: 'dr-cta',
+          onclick: () => { batchCards = null; fx.clear(); tab = 'market'; render() },
+        }, '卡包已拆完 · 去市场买卡包', arrowIcon)
+      }
 
       const acts = h('div', { class: 'dr-card-acts dr-ref' + (doFlip && batchIdx === 0 ? ' waiting' : '') }, cta)
 
-      const strip = batchCards.length > 1 && h('div', { class: 'dr-batch-strip' }, ...batchCards.map((c, idx) =>
-        h('button', {
-          type: 'button',
-          class: `dr-mini-slot r-${c.rarity}${idx === batchIdx ? ' is-cur' : ''}`,
-          onclick: () => { batchIdx = idx; shouldFlipCard = true; fx.clear(); render() },
-        }, h('span', { class: `dr-rbadge r-${c.rarity}` }, c.rarity), h('strong', null, c.name), h('span', null, `${c.score}分`))))
-
-      center.replaceChildren(...[cardNode, acts, strip].filter(Boolean))
+      center.replaceChildren(cardNode, acts)
       bindCardSwipe(cardNode.querySelector('.dr-card'))
       return { tier, cardEl: cardNode.querySelector('.dr-card') }
     }
 
     revealPending = false
+
+    if (!pack) {
+      emptyRefillSpan = h('span', { class: 'dr-home-empty-timer' },
+        refillLeft > 0 ? `⏱ 下次免费基础包 +1：${fmtCountdown(refillLeft)}` : '✨ 免费基础包即将恢复')
+      center.replaceChildren(h('div', { class: 'dr-home-arena' },
+        h('div', { class: 'dr-home-empty' },
+          h('div', { class: 'dr-home-empty-ic', 'aria-hidden': 'true' }, '🎒'),
+          h('strong', null, '背包里的卡包已经拆完啦'),
+          h('p', null, '去「市场」挑选每 5 分钟轮换的 6 款卡包、升级免费领传说棱镜包，或等待定时免费基础包恢复。'),
+          emptyRefillSpan,
+          h('button', {
+            type: 'button', class: 'dr-home-verb-btn',
+            onclick: () => { tab = 'market'; render() },
+          }, '🛍️ 去市场买卡包 / 领包 →'))))
+      return null
+    }
+
+    emptyRefillSpan = null
+    const customVerb = pack.actionVerb || null
+    const owned = ownedPackCount(pack)
     const canvas = h('canvas', { class: 'dr-pack3d', 'aria-hidden': 'true' })
     const pouch = h('button', {
       type: 'button', class: 'dr-pouch', 'aria-label': customVerb ? `向右划开顶部封口，${customVerb}` : '向右划开顶部封口，或点击撕开',
@@ -1162,25 +1230,23 @@ export async function mountDraw(main, ctx) {
     bindPouch(pouch, wrap, pack)
 
     const tray = h('div', { class: 'dr-tray-wrap' }, h('div', { class: 'dr-tray-shell' },
-      h('div', { class: 'dr-tray', role: 'list', 'aria-label': '我的卡包' }, ...packs.map((p, i) => {
+      h('div', { class: 'dr-tray', role: 'list', 'aria-label': '我的卡包背包' }, ...packs.map((p, i) => {
         const cnt = ownedPackCount(p)
         return h('button', {
-          type: 'button', class: 'dr-tray-pack' + (cnt > 0 ? ' is-owned' : ''), role: 'listitem', style: `--i:${i}`, 'data-pack': p.id,
-          'aria-pressed': String(p.id === selectedPackId), 'aria-label': `${p.name}${cnt > 0 ? `（背包余 ${cnt}）` : `，${p.price} D币`}`,
+          type: 'button', class: 'dr-tray-pack is-owned', role: 'listitem', style: `--i:${i}`, 'data-pack': p.id,
+          'aria-pressed': String(p.id === selectedPackId), 'aria-label': `${p.name}（背包余 ${cnt}）`,
           onclick: (e) => {
             if (busy || chestBusy || swappingPack) return
             if (p.id === selectedPackId) { triggerOpenPack(p, activePack3D); return }
             void swapTrayPack(e.currentTarget, p)
           },
         }, h('span', { class: 'dr-tray-art' }, h('img', { src: packThumbDataUrl(p), alt: '', draggable: 'false' }),
-          h('i', { class: 'dr-tray-count' + (cnt > 0 ? ' is-owned' : '') }, cnt > 0 ? `×${cnt}` : `${p.price}`)))
+          h('i', { class: 'dr-tray-count is-owned' }, `×${cnt}`)))
       }))))
 
-    const actionText = owned > 0
-      ? (customVerb ? `${customVerb} ${pack.name}（余 ${owned}）` : `撕开 ${pack.name}（余 ${owned}）`)
-      : customVerb
-        ? `${customVerb}${pack.count > 1 ? ` ×${pack.count}` : ''} · ${pack.price} D币`
-        : `撕开 ${pack.name}${pack.count > 1 ? ` (${pack.count}张)` : ''} · ${pack.price} D币`
+    const actionText = customVerb
+      ? `${customVerb} ${pack.name}（余 ${owned}）`
+      : `撕开 ${pack.name}（余 ${owned}）`
 
     center.replaceChildren(h('div', { class: 'dr-home-arena' },
       h('div', { class: 'dr-ref dr-home-ref' }, stage, tray),
@@ -1188,7 +1254,7 @@ export async function mountDraw(main, ctx) {
         h('button', {
           type: 'button',
           class: 'dr-home-verb-btn' + (customVerb ? ' is-jinhuan' : ''),
-          disabled: busy || (owned === 0 && home.player.balance < pack.price),
+          disabled: busy || owned <= 0,
           onclick: () => triggerOpenPack(pack, activePack3D),
         }, actionText),
         h('span', { class: 'dr-home-hint' }, `${pack.is_custom ? `[共创 · by ${pack.creator_name}] ` : ''}${pack.desc}（每包 ${pack.count} 张 · SSR+ 保底 ${home.player.pity_ssr}/${home.player.pity_ssr_limit}）`))))
@@ -1322,16 +1388,25 @@ export async function mountDraw(main, ctx) {
       const prevMilestone = leg.all_levels.filter((lv) => lv <= leg.current_level).pop() || 0
       const legPct = nextLv ? clamp(((leg.current_level - prevMilestone) / Math.max(1, nextLv - prevMilestone)) * 100, 8, 100) : 100
 
+      const openIfOwned = (p) => {
+        if (busy) return
+        if (ownedPackCount(p) > 0) {
+          selectedPackId = p.id; batchCards = null; tab = 'home'; render()
+        } else {
+          toast(`背包里还没有「${p.name}」，请先点击下方「购买」收入背包`, 'ok')
+        }
+      }
+
       const basicCard = h('div', { class: 'dr-mkt-hero is-basic' },
         h('button', {
-          type: 'button', class: 'dr-mkt-hero-art', title: '去主页撕开此包', 'aria-label': `把${basicP.name}放上主页舞台`,
-          onclick: () => { if (busy) return; selectedPackId = basicP.id; batchCards = null; tab = 'home'; render() },
+          type: 'button', class: 'dr-mkt-hero-art', title: basicOwned > 0 ? '去主页撕开此包' : '购买后收入背包再撕开', 'aria-label': basicP.name,
+          onclick: () => openIfOwned(basicP),
         }, h('canvas', { class: 'dr-mini-pack', 'data-pack': basicP.id, 'aria-hidden': 'true' })),
         h('div', { class: 'dr-mkt-hero-info' },
           h('div', { class: 'dr-mkt-hero-top' },
             h('strong', null, basicP.name),
             h('span', { class: 'dr-mkt-chip is-mix' }, '大混池 · 社区共创全收录')),
-          h('p', { class: 'dr-mkt-hero-desc' }, '官方全主题 + 外群实名群友 + 全站所有社区投稿卡牌均可抽出！'),
+          h('p', { class: 'dr-mkt-hero-desc' }, '官方全主题 + 尽欢卡池群友全收录，定时免费领或直购！'),
           h('div', { class: 'dr-mkt-hero-meta' },
             h('span', null, `背包已有 ×${basicOwned}`),
             h('span', null, freeCnt >= home.player.free_cap ? '定时免费包已满' : `下次免费 +1：${fmtCountdown(refillLeft)}`)),
@@ -1348,8 +1423,8 @@ export async function mountDraw(main, ctx) {
 
       const legendCard = h('div', { class: 'dr-mkt-hero is-legend' + (claimableLv != null ? ' is-ready' : '') },
         h('button', {
-          type: 'button', class: 'dr-mkt-hero-art', title: '去主页撕开此包', 'aria-label': `把${legPack.name}放上主页舞台`,
-          onclick: () => { if (busy) return; selectedPackId = legPack.id; batchCards = null; tab = 'home'; render() },
+          type: 'button', class: 'dr-mkt-hero-art', title: legOwned > 0 ? '去主页撕开此包' : '升级免费领或购买后收入背包', 'aria-label': legPack.name,
+          onclick: () => openIfOwned(legPack),
         }, h('canvas', { class: 'dr-mini-pack', 'data-pack': legPack.id, 'aria-hidden': 'true' })),
         h('div', { class: 'dr-mkt-hero-info' },
           h('div', { class: 'dr-mkt-hero-top' },
@@ -1411,8 +1486,8 @@ export async function mountDraw(main, ctx) {
             p.actionVerb && h('span', { class: 'dr-mkt-pill is-verb' }, p.actionVerb),
             ownedCnt > 0 && h('span', { class: 'dr-mkt-pill is-owned' }, `已有 ×${ownedCnt}`)),
           h('button', {
-            type: 'button', class: 'offer-pack', 'aria-label': `把${p.name}放上主页舞台`,
-            onclick: () => { if (busy) return; selectedPackId = p.id; batchCards = null; tab = 'home'; render() },
+            type: 'button', class: 'offer-pack', 'aria-label': p.name,
+            onclick: () => openIfOwned(p),
           }, packArt),
           h('div', { class: 'offer-name' }, p.name),
           p.is_custom
@@ -1546,8 +1621,23 @@ export async function mountDraw(main, ctx) {
               h('article', { class: `dr-binder-card dr-rarity-frame r-${c.rarity}`, style: `--i:${Math.min(i, 12)}` },
                 h('button', { type: 'button', class: 'dr-binder-open', onclick: () => openCard(c) },
                   h('span', { class: 'dr-thumb' },
-                    h('img', { src: getThemeBackdropUrl(c.theme), alt: '', draggable: 'false' }),
+                    (() => {
+                      const fb = getThemeBackdropUrl(c.bg_theme || c.theme)
+                      const img = h('img', { src: c.custom_bg || fb, alt: '', draggable: 'false' })
+                      if (c.custom_bg) img.addEventListener('error', () => { img.src = fb }, { once: true })
+                      return img
+                    })(),
                     (() => { const cv = h('canvas', { 'aria-hidden': 'true' }); drawCardForeground(cv, c); return cv })(),
+                    (c.theme === 'jinhuan' || c.avatar) && (() => {
+                      const initial = (c.name || '欢').slice(0, 1)
+                      let avNode
+                      if (c.avatar) {
+                        avNode = avatarImage(h, c.avatar, c.name, 40, 'dr-thumb-av')
+                        const imgEl = avNode.tagName === 'IMG' ? avNode : avNode.querySelector('img')
+                        if (imgEl) imgEl.addEventListener('error', () => avNode.replaceWith(h('span', { class: 'dr-thumb-av-ph' }, initial)))
+                      } else avNode = h('span', { class: 'dr-thumb-av-ph' }, initial)
+                      return h('span', { class: 'dr-thumb-av-wrap' }, avNode)
+                    })(),
                     h('span', { class: 'dr-portrait-meta binder-portrait-meta' },
                       h('span', { class: 'dr-serial' }, `NO. ${String(c.serial || 0).padStart(9, '0')}`),
                       h('span', { class: `card-grade r-${c.rarity}` }, c.is_owner_card ? '固' : c.rarity))),
@@ -1723,15 +1813,91 @@ export async function mountDraw(main, ctx) {
 
       const body = h('div', { class: 'dr-mine-body' })
 
+      const makeImgInputField = ({ value, placeholder, label, onChange }) => {
+        const input = h('input', {
+          class: 'dr-mine-input', maxlength: 400, value: value || '',
+          placeholder,
+        })
+        const errEl = h('small', { class: 'dr-img-err', hidden: true })
+        const syncState = (raw) => {
+          const trimmed = String(raw ?? '').trim()
+          clearBtn.hidden = !trimmed
+          if (trimmed && !isSafeLocalImgUrl(trimmed)) {
+            errEl.textContent = '仅支持本站图片（/img/... 或同站链接），暂不支持外站链接，可直接点右侧「上传图片」'
+            errEl.hidden = false
+          } else {
+            errEl.textContent = ''
+            errEl.hidden = true
+          }
+        }
+        const clearBtn = h('button', {
+          type: 'button', class: 'dr-mine-ghost-btn dr-img-clear',
+          hidden: !String(value || '').trim(),
+          onclick: () => {
+            input.value = ''
+            syncState('')
+            onChange('')
+          },
+        }, '清空')
+        const fileIn = h('input', {
+          type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true,
+          onchange: async (e) => {
+            const file = e.currentTarget.files?.[0]
+            e.currentTarget.value = ''
+            if (!file) return
+            if (file.size > 5 * 1024 * 1024) { toast(`${label}不能超过 5 MB`, 'err'); return }
+            upBtn.disabled = true
+            upBtn.textContent = '上传中…'
+            try {
+              const fd = new FormData()
+              fd.set('file', file)
+              fd.set('for', 'avatar')
+              fd.set('nonce', uuid().replace(/-/g, '').slice(0, 24))
+              const res = await api('/uploads', { method: 'POST', body: fd })
+              if (!res?.url) throw new Error('上传未返回图片地址')
+              input.value = res.url
+              syncState(res.url)
+              onChange(res.url)
+              toast(`${label}已上传，记得点保存生效`, 'ok')
+            } catch (err) {
+              toast(err.message || '图片上传失败', 'err')
+            } finally {
+              upBtn.disabled = false
+              upBtn.textContent = '上传图片'
+            }
+          },
+        })
+        const upBtn = h('button', {
+          type: 'button', class: 'dr-mine-ghost-btn dr-img-up',
+          onclick: () => fileIn.click(),
+        }, '上传图片')
+        input.addEventListener('input', (e) => {
+          const raw = e.currentTarget.value
+          const norm = normalizeLocalImgUrl(raw)
+          if (norm !== raw && raw.trim().startsWith('http')) e.currentTarget.value = norm
+          syncState(norm)
+          onChange(norm)
+        })
+        syncState(value)
+        const setValue = (v) => {
+          input.value = v || ''
+          syncState(v || '')
+        }
+        const el = h('div', { class: 'dr-img-field' },
+          h('div', { class: 'dr-img-row' }, input, upBtn, clearBtn, fileIn),
+          errEl)
+        return { el, input, setValue }
+      }
+
       if (mineTab === 'profile') {
         const av = data.me.avatar
           ? avatarImage(h, data.me.avatar, data.me.name, 46, 'dr-mine-av')
           : h('span', { class: 'dr-mine-av-ph' }, (data.me.name || '欢').slice(0, 1))
         const poolStatus = data.me.opt_out
-          ? '未加入尽欢群像卡池（默认不加入，加入后其他人才能抽到你）'
+          ? '已退出尽欢群像卡池（其他人不会再抽到你）'
           : data.me.in_outer_pool
-            ? (data.me.is_owner ? '站长 / 群主 · 已在群像卡池中' : '已在群像卡池中')
-            : '已选择加入，但暂未进池（需在 1 群且没有开匿名）'
+            ? (data.me.is_owner ? '站长 / 群主 · 已在尽欢卡池中' : '已在尽欢卡池中（默认加入，不影响群聊匿名）')
+            : '暂未进池（需先加入尽欢主群）'
 
         const optBtn = h('button', {
           type: 'button',
@@ -1741,11 +1907,11 @@ export async function mountDraw(main, ctx) {
               const next = !data.me.opt_out
               await api('/draw/opt-out', { method: 'PUT', body: { on: next } })
               home.player.opt_out = next
-              toast(next ? '已退出尽欢群像卡池' : '已加入尽欢群像卡池', 'ok')
+              toast(next ? '已退出尽欢群像卡池' : '已恢复加入尽欢群像卡池', 'ok')
               render()
             } catch (e) { toast(e.message, 'err') }
           },
-        }, data.me.opt_out ? '加入卡池' : '退出卡池')
+        }, data.me.opt_out ? '恢复加入卡池' : '退出卡池')
 
         // N~UR 全部 5 档形态草稿（切换档位不丢未保存内容，一次性保存）
         const draftForms = {}
@@ -1880,15 +2046,28 @@ export async function mountDraw(main, ctx) {
               onclick: () => { f.bg_theme = key; f.custom_bg = ''; renderEditor(); renderRarityBar(); refreshPreview() },
             }, h('img', { src: getThemeBackdropUrl(key), alt: label, loading: 'lazy' }), h('span', null, label))))
 
-          const customBgIn = h('input', {
-            class: 'dr-mine-input', maxlength: 400, value: f.custom_bg,
-            placeholder: '自定义背景图（选填，只支持站内图片地址 /img/...）',
-            oninput: (e) => { f.custom_bg = e.currentTarget.value; renderRarityBar(); refreshPreview() },
+          const customBgField = makeImgInputField({
+            value: f.custom_bg,
+            label: '自定义背景图',
+            placeholder: '选填：上传本地图片，或粘贴本站图片地址（/img/...）',
+            onChange: (val) => {
+              f.custom_bg = val
+              bgGrid.querySelectorAll('.dr-mine-bg-opt').forEach((btn, i) => {
+                btn.classList.toggle('on', BG_CHOICES[i]?.[0] === f.bg_theme && !f.custom_bg.trim())
+              })
+              renderRarityBar()
+              refreshPreview()
+            },
           })
-          const customAvIn = h('input', {
-            class: 'dr-mine-input', maxlength: 400, value: f.custom_avatar,
-            placeholder: '自定义该形态头像/立绘 URL（留空默认用你的真实头像）',
-            oninput: (e) => { f.custom_avatar = e.currentTarget.value; renderRarityBar(); refreshPreview() },
+          const customAvField = makeImgInputField({
+            value: f.custom_avatar,
+            label: '自定义形态头像',
+            placeholder: '选填：上传本地图片，或粘贴本站图片地址（留空用默认头像）',
+            onChange: (val) => {
+              f.custom_avatar = val
+              renderRarityBar()
+              refreshPreview()
+            },
           })
 
           const palRow = h('div', { class: 'dr-mine-pals' },
@@ -1973,8 +2152,8 @@ export async function mountDraw(main, ctx) {
               h('div', { class: 'dr-mine-sec-head' }, h('strong', null, '卡面视觉配置'), syncVisualBtn),
               h('div', { class: 'dr-mine-label' }, h('span', null, '选择微缩像素场景底图'), bgGrid),
               h('div', { class: 'dr-mine-label' }, h('span', null, '卡面光环配色'), palRow),
-              h('label', { class: 'dr-mine-label' }, '自定义背景图 URL（可选）', customBgIn),
-              h('label', { class: 'dr-mine-label' }, '自定义形态头像 / 立绘 URL（可选）', customAvIn)),
+              h('div', { class: 'dr-mine-label' }, h('span', null, '自定义背景图（可选）'), customBgField.el),
+              h('div', { class: 'dr-mine-label' }, h('span', null, '自定义形态头像 / 立绘（可选）'), customAvField.el)),
             h('div', { class: 'dr-mine-card dr-mine-form' },
               h('div', { class: 'dr-mine-sec-head' },
                 h('strong', null, `${r} 形态专属天赋池（不限数量，可自选稀有度）`),
@@ -1990,8 +2169,22 @@ export async function mountDraw(main, ctx) {
               const payloadForms = {}
               for (const rk of catalog.rarities) {
                 const f = draftForms[rk]
+                const bg = normalizeLocalImgUrl(f.custom_bg)
+                const av = normalizeLocalImgUrl(f.custom_avatar)
+                if (!isSafeLocalImgUrl(bg)) {
+                  saveBtn.disabled = false
+                  toast(`${rk} 形态自定义背景仅支持本站图片或点「上传图片」本地上传`, 'err')
+                  return
+                }
+                if (!isSafeLocalImgUrl(av)) {
+                  saveBtn.disabled = false
+                  toast(`${rk} 形态自定义头像仅支持本站图片或点「上传图片」本地上传`, 'err')
+                  return
+                }
                 payloadForms[rk] = {
                   ...f,
+                  custom_bg: bg,
+                  custom_avatar: av,
                   talents: f.talents.filter((t) => String(t.name || '').trim()),
                 }
               }
@@ -2127,7 +2320,23 @@ export async function mountDraw(main, ctx) {
                     h('div', { class: 'dr-ws-pchip-acts' },
                       h('button', { type: 'button', class: 'dr-mine-ghost-btn', onclick: () => { wsEditPackId = p.id; render() } }, '编辑'),
                       h('button', { type: 'button', class: 'dr-mine-ok-btn', onclick: () => { wsCardPackId = p.id; wsEditCardId = ''; wsMode = 'cards'; render() } }, '添卡'),
-                      h('button', { type: 'button', class: 'dr-mine-ghost-btn', onclick: () => { selectedPackId = p.id; batchCards = null; tab = 'home'; render() } }, '去抽'),
+                      ownedPackCount(p) > 0
+                        ? h('button', { type: 'button', class: 'dr-mine-ghost-btn', onclick: () => { selectedPackId = p.id; batchCards = null; tab = 'home'; render() } }, `去撕 (×${ownedPackCount(p)})`)
+                        : h('button', {
+                            type: 'button', class: 'dr-mine-ghost-btn',
+                            onclick: async (e) => {
+                              const b = e.currentTarget; b.disabled = true
+                              try {
+                                const res = await api('/draw/market/buy', { method: 'POST', body: { pack_id: p.id } })
+                                home.player.balance = res.balance
+                                home.inventory = res.inventory || home.inventory
+                                marketData = null
+                                selectedPackId = p.id; batchCards = null; tab = 'home'
+                                toast(`已购买 1 包「${p.name}」收入背包，现在可以撕开啦！`, 'ok')
+                                render()
+                              } catch (err) { b.disabled = false; toast(err.message || '购买失败', 'err') }
+                            },
+                          }, `买1包试抽 (${p.price})`),
                       h('button', {
                         type: 'button', class: 'dr-mine-del', title: '下架卡包',
                         onclick: async () => {
@@ -2192,7 +2401,7 @@ export async function mountDraw(main, ctx) {
             oninput: (e) => { draft.name = e.currentTarget.value; refreshPackPreview() },
           })
           const badgeIn = h('input', {
-            class: 'dr-mine-input', maxlength: 14, value: draft.badge, placeholder: '例如：外群限定 / 二创狂欢（14字内）',
+            class: 'dr-mine-input', maxlength: 14, value: draft.badge, placeholder: '例如：尽欢限定 / 二创狂欢（14字内）',
             oninput: (e) => { draft.badge = e.currentTarget.value; refreshPackPreview() },
           })
           const verbIn = h('input', {
@@ -2266,7 +2475,7 @@ export async function mountDraw(main, ctx) {
           const poolChecks = h('div', { class: 'dr-ws-checks' },
             h('label', { class: 'dr-ws-chk' },
               h('input', { type: 'checkbox', checked: draft.include_jinhuan, onchange: (e) => { draft.include_jinhuan = e.currentTarget.checked } }),
-              h('span', null, '包含外群实名群友池')),
+              h('span', null, '尽欢卡池')),
             ...staticThemeOpts.map((th) => h('label', { class: 'dr-ws-chk' },
               h('input', {
                 type: 'checkbox', checked: draft.base_themes.includes(th.key),
@@ -2469,11 +2678,30 @@ export async function mountDraw(main, ctx) {
 
           const cNameIn = h('input', { class: 'dr-mine-input', maxlength: 20, value: cDraft.name, placeholder: '角色 / 卡牌名称（20字内）', oninput: (e) => { cDraft.name = e.currentTarget.value; refreshCardPreview() } })
           const cTitleIn = h('input', { class: 'dr-mine-input', maxlength: 18, value: cDraft.title, placeholder: '称号 / 形态（18字内）', oninput: (e) => { cDraft.title = e.currentTarget.value; refreshCardPreview() } })
-          const cEraIn = h('input', { class: 'dr-mine-input', maxlength: 28, value: cDraft.era, placeholder: '出处 / 时代（如：外群名场面 / 赛博纪元）', oninput: (e) => { cDraft.era = e.currentTarget.value; refreshCardPreview() } })
+          const cEraIn = h('input', { class: 'dr-mine-input', maxlength: 28, value: cDraft.era, placeholder: '出处 / 时代（如：尽欢名场面 / 赛博纪元）', oninput: (e) => { cDraft.era = e.currentTarget.value; refreshCardPreview() } })
           const cQuoteIn = h('input', { class: 'dr-mine-input', maxlength: 80, value: cDraft.quote, placeholder: '招牌台词 / 名梗语录（选填，80字内）', oninput: (e) => { cDraft.quote = e.currentTarget.value; refreshCardPreview() } })
           const cBlurbIn = h('input', { class: 'dr-mine-input', maxlength: 80, value: cDraft.blurb, placeholder: '角色简介（80字内）', oninput: (e) => { cDraft.blurb = e.currentTarget.value; refreshCardPreview() } })
-          const cBgIn = h('input', { class: 'dr-mine-input', maxlength: 400, value: cDraft.custom_bg, placeholder: '自定义背景图（选填，只支持站内图片地址 /img/...）', oninput: (e) => { cDraft.custom_bg = e.currentTarget.value; refreshCardPreview() } })
-          const cAvIn = h('input', { class: 'dr-mine-input', maxlength: 400, value: cDraft.custom_avatar, placeholder: '自定义角色头像 / 立绘（选填，只支持站内图片地址 /img/...）', oninput: (e) => { cDraft.custom_avatar = e.currentTarget.value; refreshCardPreview() } })
+          const cBgField = makeImgInputField({
+            value: cDraft.custom_bg,
+            label: '自定义背景图',
+            placeholder: '选填：上传本地图片，或粘贴本站图片地址（/img/...）',
+            onChange: (val) => {
+              cDraft.custom_bg = val
+              cBgGrid.querySelectorAll('.dr-mine-bg-opt').forEach((btn, i) => {
+                btn.classList.toggle('on', BG_CHOICES[i]?.[0] === cDraft.bg_theme && !cDraft.custom_bg.trim())
+              })
+              refreshCardPreview()
+            },
+          })
+          const cAvField = makeImgInputField({
+            value: cDraft.custom_avatar,
+            label: '自定义头像 / 立绘',
+            placeholder: '选填：上传本地图片，或粘贴本站图片地址（/img/...）',
+            onChange: (val) => {
+              cDraft.custom_avatar = val
+              refreshCardPreview()
+            },
+          })
 
           const cRarWrap = h('div', { class: 'dr-filters', style: 'margin:0' })
           const cBgGrid = h('div', { class: 'dr-mine-bg-grid' })
@@ -2488,7 +2716,7 @@ export async function mountDraw(main, ctx) {
             }, rk)))
             cBgGrid.replaceChildren(...BG_CHOICES.map(([k, lbl]) => h('button', {
               type: 'button', class: 'dr-mine-bg-opt' + (cDraft.bg_theme === k && !cDraft.custom_bg.trim() ? ' on' : ''),
-              onclick: () => { cDraft.bg_theme = k; cDraft.custom_bg = ''; cBgIn.value = ''; renderCardControls(); refreshCardPreview() },
+              onclick: () => { cDraft.bg_theme = k; cDraft.custom_bg = ''; cBgField.setValue(''); renderCardControls(); refreshCardPreview() },
             }, h('img', { src: getThemeBackdropUrl(k), alt: lbl, loading: 'lazy' }), h('span', null, lbl))))
             cPalRow.replaceChildren(
               h('button', { type: 'button', class: 'dr-mine-pal-opt' + (cDraft.palette_idx < 0 ? ' on' : ''), onclick: () => { cDraft.palette_idx = -1; renderCardControls(); refreshCardPreview() } }, '默认'),
@@ -2529,11 +2757,15 @@ export async function mountDraw(main, ctx) {
             type: 'button', class: 'dr-mine-save-btn',
             onclick: async () => {
               if (!cDraft.name.trim()) { toast('先填个角色名称吧', 'err'); return }
+              const cleanBg = normalizeLocalImgUrl(cDraft.custom_bg)
+              const cleanAv = normalizeLocalImgUrl(cDraft.custom_avatar)
+              if (!isSafeLocalImgUrl(cleanBg)) { toast('自定义背景图仅支持本站图片或点「上传图片」本地上传', 'err'); return }
+              if (!isSafeLocalImgUrl(cleanAv)) { toast('自定义头像 / 立绘仅支持本站图片或点「上传图片」本地上传', 'err'); return }
               saveCardBtn.disabled = true
               try {
                 const res = await api('/draw/custom-cards', {
                   method: 'POST',
-                  body: { ...cDraft, pack_id: wsCardPackId, talents: cDraft.talents.filter((t) => String(t.name || '').trim()) },
+                  body: { ...cDraft, custom_bg: cleanBg, custom_avatar: cleanAv, pack_id: wsCardPackId, talents: cDraft.talents.filter((t) => String(t.name || '').trim()) },
                 })
                 await refreshCatalog()
                 wsEditCardId = res.card.id
@@ -2565,8 +2797,8 @@ export async function mountDraw(main, ctx) {
               h('div', { class: 'dr-mine-sec-head' }, h('strong', null, '卡面视觉与背景')),
               h('div', { class: 'dr-mine-label' }, h('span', null, '场景底图'), cBgGrid),
               h('div', { class: 'dr-mine-label' }, h('span', null, '光环配色'), cPalRow),
-              h('label', { class: 'dr-mine-label' }, '自定义背景 URL（选填）', cBgIn),
-              h('label', { class: 'dr-mine-label' }, '自定义头像 / 立绘 URL（选填）', cAvIn)),
+              h('div', { class: 'dr-mine-label' }, h('span', null, '自定义背景图（选填）'), cBgField.el),
+              h('div', { class: 'dr-mine-label' }, h('span', null, '自定义头像 / 立绘（选填）'), cAvField.el)),
             h('div', { class: 'dr-mine-card dr-mine-form' },
               h('div', { class: 'dr-mine-sec-head' }, h('strong', null, '专属天赋池（不限条数，每条可自选 N~UR 稀有度）')),
               cTalWrap))
@@ -2585,9 +2817,9 @@ export async function mountDraw(main, ctx) {
       } else if (mineTab === 'submit') {
         const searchIn = h('input', {
           class: 'dr-mine-input', value: mineQuery,
-          placeholder: '搜索外群实名群友昵称或用户名（匿名群友不会出现）…',
+          placeholder: '搜索已加入群像卡池的群友昵称或用户名…',
         })
-        const listBox = h('div', { class: 'dr-mine-members' }, h('span', { class: 'dr-mine-hint' }, '正在读取外群实名群友…'))
+        const listBox = h('div', { class: 'dr-mine-members' }, h('span', { class: 'dr-mine-hint' }, '正在读取尽欢卡池群友…'))
         const formBox = h('div', { class: 'dr-mine-subform' })
 
         const renderSubForm = () => {
@@ -2713,7 +2945,7 @@ export async function mountDraw(main, ctx) {
             if (left || tab !== 'mine' || mineTab !== 'submit') return
             const list = res.members || []
             if (!list.length) {
-              listBox.replaceChildren(h('span', { class: 'dr-mine-hint' }, '没有搜到匹配的外群实名群友'))
+              listBox.replaceChildren(h('span', { class: 'dr-mine-hint' }, '没有搜到匹配的群友'))
               return
             }
             listBox.replaceChildren(...list.map((m) =>
@@ -3088,7 +3320,7 @@ export async function mountDraw(main, ctx) {
 
     root.classList.toggle('is-result', tab === 'home' && !!(batchCards && batchCards.length))
     root.classList.toggle('is-revealing', tab === 'home' && !!(batchCards && batchCards.length))
-    root.classList.toggle('has-batch', tab === 'home' && !!(batchCards && batchCards.length > 1))
+    root.classList.remove('has-batch')
     root.classList.toggle('is-panel', tab !== 'home')
     root.replaceChildren(fx.layer, h('div', { class: 'dr-ref dr-home-chrome' }, hero, levelRow), center, h('footer', { class: 'dr-footer-stack' }, dock, subbar))
     syncViewport()

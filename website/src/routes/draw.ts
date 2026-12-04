@@ -216,18 +216,12 @@ draw.put('/api/draw/opt-out', async (c) => {
   sameOrigin(c)
   const u = needUser(c), b = await boundedJson(c, 128)
   if (typeof b.on !== 'boolean') fail(400, '参数无效')
-  // 审查修复：群像卡池改为本人主动加入（draw_opt_in），默认不加入；on=true 表示退出
+  // 群像卡池默认收录外群成员；on=true 表示主动退出卡池，on=false 表示恢复加入
   const db = c.env.DB, t = now()
   if (b.on) {
-    await db.batch([
-      db.prepare('DELETE FROM draw_opt_in WHERE user_id=?').bind(u.id),
-      db.prepare('INSERT OR IGNORE INTO draw_opt_out(user_id,at) VALUES(?,?)').bind(u.id, t),
-    ])
+    await db.prepare('INSERT OR IGNORE INTO draw_opt_out(user_id,at) VALUES(?,?)').bind(u.id, t).run()
   } else {
-    await db.batch([
-      db.prepare('DELETE FROM draw_opt_out WHERE user_id=?').bind(u.id),
-      db.prepare('INSERT OR IGNORE INTO draw_opt_in(user_id,at) VALUES(?,?)').bind(u.id, t),
-    ])
+    await db.prepare('DELETE FROM draw_opt_out WHERE user_id=?').bind(u.id).run()
   }
   return c.json({ opt_out: b.on })
 })
@@ -247,12 +241,13 @@ draw.put('/api/draw/my-profile', async (c) => {
   const targetUid = b.target_user_id != null ? Number(b.target_user_id) : u.id
   if (!Number.isSafeInteger(targetUid) || targetUid === 0) fail(400, '目标用户无效')
   try {
+    const origin = new URL(c.req.url).origin
     const profile = await saveDrawMemberProfile(c.env.DB, u.id, targetUid, !!u.is_admin, ownerIds, {
       title: b.title,
       quote: b.quote,
       talents: b.talents,
       forms: b.forms,
-    }, now())
+    }, now(), origin)
     return c.json({ profile })
   } catch (e) {
     if (e instanceof DrawGameError) fail(e.status, e.message)
@@ -446,9 +441,10 @@ draw.post('/api/draw/custom-cards', async (c) => {
   const u = needUser(c), b = await boundedJson(c, 16384)
   if (u.silenced) fail(403, '当前账号已禁言，暂不能投稿卡牌')
   try {
+    const origin = new URL(c.req.url).origin
     const ownerIds = await resolveDrawOwnerIds(c.env.DB, c.env.ADMIN_USER_IDS)
     const canMod = !!u.is_admin || ownerIds.includes(u.id)
-    const card = await saveCustomCard(c.env.DB, u.id, canMod, b, now())
+    const card = await saveCustomCard(c.env.DB, u.id, canMod, b, now(), origin)
     return c.json({ card })
   } catch (e) {
     if (e instanceof DrawGameError) fail(e.status, e.message)
