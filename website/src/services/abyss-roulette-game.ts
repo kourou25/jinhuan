@@ -12,7 +12,20 @@ const pool: Item[] = ['lens','lens','lens','pass','seal','eject','heal','double'
 const seats = [0,1] as const
 const maxHp = (round:number) => round+2
 
+export const AI_LEVELS = [
+  {id:'keeper',name:'地狱守门人',help:'现有难度，适合熟悉规则。',trials:48,depth:64,tactical:false},
+  {id:'undying',name:'不死者',help:'更充分评估风险与保命时机。',trials:96,depth:80,tactical:true},
+  {id:'ferryman',name:'摆渡人',help:'规划窥视、拆陷阱与道具连招。',trials:144,depth:96,tactical:true},
+  {id:'consul',name:'死亡执政官',help:'更仔细推演对手的反击与资源消耗。',trials:208,depth:112,tactical:true},
+  {id:'emperor',name:'苍白皇帝',help:'深入权衡多回合攻防与残局。',trials:288,depth:128,tactical:true},
+  {id:'death',name:'死神',help:'最高强度，充分推演攻防和不利局面。',trials:384,depth:160,tactical:true},
+] as const
+export type AiLevel = typeof AI_LEVELS[number]['id']
+export const aiProfile = (id:AiLevel='keeper') => AI_LEVELS.find(p=>p.id===id)??AI_LEVELS[0]
+export const isAiLevel = (id:unknown):id is AiLevel => AI_LEVELS.some(p=>p.id===id)
+
 export interface Board {
+  aiLevel?: AiLevel
   turn: Seat
   hp: Pair<number>
   hands: Pair<Item[]>
@@ -259,7 +272,7 @@ export function boardView(b: Board, seat: Seat | null) {
     next:seat === null ? null : b.reading[seat], distorted:seat !== null && b.distorted[seat],
     spentSeal:b.spentSeal, legal:seat === null ? [] : moves(b,seat),
     sealed:b.sealed, doubleDamage:b.doubleDamage??[false,false], skipTurns:b.skipTurns??[0,0],
-    turnSerial:b.turnSerial??0, bets:b.bets??[null,null], contract:b.contract, winner:b.winner, log:b.log,
+    aiLevel:b.aiLevel??'keeper', turnSerial:b.turnSerial??0, bets:b.bets??[null,null], contract:b.contract, winner:b.winner, log:b.log,
   }
 }
 
@@ -287,6 +300,24 @@ export function heuristicMove(view: View, rng: Random): Move {
   if (legal.includes('eject') && blanks > live) return 'eject'
   if (legal.includes('pass') && live === blanks && hp[turn] === 1 && rng() < .35) return 'pass'
   return live >= blanks ? 'opponent' : 'self'
+}
+
+// 仅从当前玩家可见信息规划连招，模拟中的双方都能使用此策略反击。
+function tacticalMove(v:View,rng:Random):Move {
+  const {legal,turn,hp,live,blanks}=v,foe=other(turn)
+  const known=blanks===0?true:live===0?false:v.distorted?null:v.next
+  if(v.contract) return heuristicMove(v,rng)
+  if(known===true && hp[foe]<=(v.doubleDamage[turn]?2:1)-(v.traps[foe]?1:0)) return 'opponent'
+  if(legal.includes('heal')) return 'heal'
+  if(legal.includes('break')&&v.traps[foe]) return 'break'
+  if(known===null&&legal.includes('lens')) return 'lens'
+  if(legal.includes('steal')) return 'steal'
+  if(known===true&&legal.includes('double')&&(hp[foe]<=2||hp[turn]>2)) return 'double'
+  if(known!==null&&legal.includes(known?'betLive':'betBlank')) return known?'betLive':'betBlank'
+  if(legal.includes('pawn')&&hp[turn]>=3) return 'pawn'
+  for(const card of ['puppet','cancel','debt'] as const) if(legal.includes(card)) return card
+  if(known!==null) return known?'opponent':'self'
+  return heuristicMove(v,rng)
 }
 
 // 推演使用独立随机流；多算一次候选动作不会改变实际盘序或下一盘的发牌。
@@ -325,20 +356,21 @@ function imaginedBoard(v: View, rng: Random): Board {
   const board: Board = {
     turn:s, hp:[...v.hp], hands, traps, deck, reading:[null,null], distorted:[false,false],
     sealed:v.sealed, spentSeal:[...v.spentSeal], doubleDamage:[...v.doubleDamage], skipTurns:[...v.skipTurns], bets:[...v.bets], turnSerial:v.turnSerial,
-    contract:v.contract, round:v.round, winner:null, log:[],
+    aiLevel:v.aiLevel, contract:v.contract, round:v.round, winner:null, log:[],
   }
   board.reading[s] = v.next
   board.distorted[s] = v.distorted
   return board
 }
 
-export function computerMove(v: View, rng: Random = random): Move {
+export function computerMove(v: View, rng: Random = random, level:AiLevel=v.aiLevel): Move {
+  const profile=aiProfile(level)
   if (v.legal.length === 1) return v.legal[0]
   const s = v.turn, foe = other(s)
   const certainHit = v.blanks === 0 || (v.next === true && !v.distorted)
-  if (certainHit && v.hp[foe] <= (v.doubleDamage[s]?2:1) && v.legal.includes('opponent')) return 'opponent'
+  if (certainHit && v.hp[foe] <= (v.doubleDamage[s]?2:1)-(profile.tactical&&v.traps[foe]?1:0) && v.legal.includes('opponent')) return 'opponent'
   const scores = v.legal.map(()=>0)
-  for (let trial = 0; trial < 48; trial++) {
+  for (let trial = 0; trial < profile.trials; trial++) {
     const seed = Math.floor(rng() * 0x100000000)
     // 同一组未知手牌、同一盘序分别试每个合法动作，避免不同抽样偏袒某张牌。
     for (const [i,move] of v.legal.entries()) {
@@ -346,8 +378,8 @@ export function computerMove(v: View, rng: Random = random): Move {
       const b = imaginedBoard(v,simulate)
       play(b,s,move,simulate)
       let steps = 0
-      while (b.winner === null && steps++ < 64) {
-        const action = heuristicMove(boardView(b,b.turn),simulate)
+      while (b.winner === null && steps++ < profile.depth) {
+        const action = (profile.tactical&&trial%2?tacticalMove:heuristicMove)(boardView(b,b.turn),simulate)
         play(b,b.turn,action,simulate)
       }
       scores[i] += b.winner === null ? (b.hp[s]-b.hp[foe]) / (2*maxHp(b.round))

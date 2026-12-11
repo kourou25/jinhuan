@@ -53,6 +53,8 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
   let pageKey='', chatKey='', composerKey='', pendingCreate=null, draft=''
   let sourceGroup=null
   let probation=[]
+  let aiLevel='keeper'
+  let aiLevels=[]
   const base=(gid=group)=>'/chat/groups/'+gid+'/roulette'
   const tablePath=()=>'/tables/'+table
   function stopRead() {
@@ -101,6 +103,7 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
       const data=await api(base()+path,{signal:read.signal})
       if(stopped||request!==read) return
       if(Array.isArray(data.probation)) probation=data.probation
+      if(Array.isArray(data.ai_levels)) aiLevels=data.ai_levels
       if(view==='table') {
         onTableState?.(data)
         const {messages:feed,...board}=data
@@ -185,8 +188,24 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
       row(button('离开地狱',()=>choose('leave'),true),button('继续留在地狱',()=>choose('stay'))))
   }
   function create(mode) {
-    if(pendingCreate?.mode!==mode) pendingCreate={mode,id:nonce()}
+    if(pendingCreate?.mode!==mode||(mode==='pc'&&pendingCreate.ai_level!==aiLevel)) pendingCreate={mode,id:nonce(),...(mode==='pc'?{ai_level:aiLevel}:{})}
     void submit('/tables',{...pendingCreate,accept_risk:accepted,accept_retry:accepted,origin:sourceGroup},result=>{pendingCreate=null;go('table',result.id)})
+  }
+  function aiPicker() {
+    if(!aiLevels.length) return null
+    const help=note(aiLevels.find(p=>p.id===aiLevel)?.help||'')
+    const select=h('select',{class:'input','aria-label':'AI 难度',onchange:()=>{
+      aiLevel=select.value
+      help.textContent=aiLevels.find(p=>p.id===aiLevel)?.help||''
+      for(const el of host.querySelectorAll('[data-ai-challenge]')) el.textContent='挑战'+(aiLevels.find(p=>p.id===aiLevel)?.name||'地狱守门人')
+    }},aiLevels.map(p=>h('option',{value:p.id},p.name)))
+    select.value=aiLevel
+    return h('label',{class:'roulette-origin'},'选择 AI 难度',select,help)
+  }
+  function aiChallenge() {
+    const el=button('挑战'+(aiLevels.find(p=>p.id===aiLevel)?.name||'地狱守门人'),()=>create('pc'),true)
+    el.setAttribute('data-ai-challenge','')
+    return el
   }
   function drawLobby(data) {
     const nodes=[]
@@ -200,7 +219,8 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
     else if(data.enabled && data.eligible) {
       const picker=originPicker(data)
       if(picker) nodes.push(picker)
-      nodes.push(risk(data.hell,[button('挑战地狱守门人',()=>create('pc'),true),button('开桌等人应战',()=>create('pvp'))]))
+      nodes.push(aiPicker())
+      nodes.push(risk(data.hell,[aiChallenge(),button('开桌等人应战',()=>create('pvp'))]))
     }
     else nodes.push(note(data.enabled?'当前无法入桌。':'本群尚未开启赌桌。'))
     if(data.abyss && !data.hell) nodes.push(button('进入地狱赌桌',()=>{sourceGroup=group;go('lobby',null,data.abyss)}))
@@ -269,8 +289,8 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
           if(reward.in_hell && !reward.choice) nodes.push(victoryChoice(reward))
           else if(reward.choice) nodes.push(note(reward.choice==='stay'?'你选择了留在地狱。':'你已离开地狱。'))
         } else if(data.winner!==seat && seat!==null && !hell) {
-          if(probation.length) nodes.push(probationNotice(),risk(hell,[
-            button('找真人翻盘',()=>create('pvp'),true),button('找守门人翻盘',()=>create('pc'))]))
+          if(probation.length) nodes.push(probationNotice(),aiPicker(),risk(hell,[
+            button('找真人翻盘',()=>create('pvp'),true),aiChallenge()]))
           else if(data.abyss_id) nodes.push(button('前往地狱赌桌',()=>go('lobby',null,data.abyss_id)))
           else if(reward?.protected_until>Date.now()/1000) nodes.push(note('五分钟保护生效，本局免于放逐。'))
         }

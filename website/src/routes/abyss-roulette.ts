@@ -5,7 +5,7 @@ import { isChatAdmin, isOwner, needUser } from '../services/auth'
 import { assertCurrentAccess, needMember, needHistoryReader } from '../services/chat-access'
 import { isAnonGroup, publicChatName } from '../services/anon-identity'
 import { activityMessageId } from '../services/chat-polls'
-import { boardView, finishComputerTurn, play, startBoard } from '../services/abyss-roulette-game'
+import { AI_LEVELS, aiProfile, isAiLevel, boardView, finishComputerTurn, play, startBoard } from '../services/abyss-roulette-game'
 import type { Board, Move, Seat } from '../services/abyss-roulette-game'
 import { rouletteNicknames } from '../services/abyss-roulette-nicknames'
 import { seesAnonGroup } from '../services/identity-mask'
@@ -132,7 +132,7 @@ roulette.get(base,async c=>{
     rouletteProbation(r.db,r.user.id),
   ])
   return c.json({enabled:r.hell||!!enabled,manager:r.manager&&!r.hell,eligible:!!r.entry,hell:r.hell,origin:r.entry?.origin??null,
-    abyss:hellEntry?r.abyssId:null,mine,reward:pass,probation,tables:live.results.map(m=>summary(m,r.user.id)),
+    abyss:hellEntry?r.abyssId:null,mine,reward:pass,probation,ai_levels:AI_LEVELS.map(({id,name,help})=>({id,name,help})),tables:live.results.map(m=>summary(m,r.user.id)),
     results:recent.results.map(m=>summary(m,r.user.id))})
 })
 
@@ -184,28 +184,34 @@ roulette.get(base+'/ranks',async c=>{
 roulette.post(base+'/tables',async c=>{
   const r=await room(c), b=await boundedJson(c,512), id=token(b.id)
   if (b.mode!=='pc' && b.mode!=='pvp') return fail(400,'请选择玩家或电脑')
-  const replay=await r.db.prepare(`SELECT 1 FROM abyss_roulette_matches WHERE id=? AND group_id=? AND host=? AND mode=? AND day=${daySQL}`)
+  const level=b.ai_level??'keeper'
+  if(!isAiLevel(level)||(b.mode==='pvp'&&b.ai_level!==undefined)) return fail(400,'请选择有效的 AI 难度')
+  const replay=await r.db.prepare(`SELECT board FROM abyss_roulette_matches WHERE id=? AND group_id=? AND host=? AND mode=? AND day=${daySQL}`)
     .bind(id,r.gid,r.user.id,b.mode).first()
-  if(replay) return c.json({id})
+  if(replay) {
+    if(b.mode==='pc'&&(JSON.parse(String(replay.board)).aiLevel??'keeper')!==level) return fail(409,'该赌桌已选定其他 AI 难度')
+    return c.json({id})
+  }
   if (!r.entry) return fail(403,'当前无法入桌')
   if (!r.hell && b.accept_risk!==true) return fail(400,'入桌前请确认败者的原群放逐惩罚')
   await requireRetryConsent(r,b.accept_retry,()=>r.db.prepare(`SELECT 1 FROM abyss_roulette_matches
     WHERE id=? AND group_id=? AND host=? AND mode=? AND day=${daySQL}`).bind(id,r.gid,r.user.id,b.mode).first())
   const board=b.mode==='pc'?startBoard():null
-  if (board) finishComputerTurn(board)
+  if (board) {board.aiLevel=level;finishComputerTurn(board)}
   const origin=await duelOrigin(c,r,b.origin),name=await publicChatName(r.db,origin??r.gid,r.user)
   const insert=r.db.prepare(`INSERT OR IGNORE INTO abyss_roulette_matches
     (group_id,host,id,day,mode,status,host_name,host_origin,guest_name,board,expires_at,host_retry_ack)
     SELECT ?1,?2,?3,${daySQL},?4,'waiting',?5,?6,?7,?8,unixepoch()+600,?9
     WHERE (${openSQL}) AND ${eligibleSQL} AND NOT ${busySQL}`)
-    .bind(r.gid,r.user.id,id,b.mode,name,origin,board?'地狱守门人':null,board?JSON.stringify(board):null,b.accept_retry===true?1:0)
+    .bind(r.gid,r.user.id,id,b.mode,name,origin,board?aiProfile(level).name:null,board?JSON.stringify(board):null,b.accept_retry===true?1:0)
   const [created]=await r.db.batch(board?[insert,r.db.prepare(`UPDATE abyss_roulette_matches SET status='playing'
     WHERE id=? AND group_id=? AND host=? AND mode='pc' AND status='waiting'`).bind(id,r.gid,r.user.id),
     r.db.prepare(`UPDATE abyss_roulette_matches SET status='finished',winner=json_extract(board,'$.winner'),finished_at=unixepoch()
       WHERE id=? AND host=? AND status='playing' AND json_extract(board,'$.winner') IS NOT NULL`).bind(id,r.user.id)]:[insert])
   if (!created.meta.changes) {
-    const replay=await r.db.prepare(`SELECT 1 FROM abyss_roulette_matches WHERE id=? AND group_id=? AND host=? AND mode=? AND day=${daySQL}`)
-      .bind(id,r.gid,r.user.id,b.mode).first()
+    const replay=await r.db.prepare(`SELECT 1 FROM abyss_roulette_matches WHERE id=? AND group_id=? AND host=? AND mode=? AND day=${daySQL}
+      AND (?='pvp' OR COALESCE(json_extract(board,'$.aiLevel'),'keeper')=?)`)
+      .bind(id,r.gid,r.user.id,b.mode,b.mode,level).first()
     if (!replay) return fail(409,'本群赌桌未开放，或你已有一场对局')
   }
   return c.json({id})
@@ -228,7 +234,7 @@ roulette.get(base+'/tables/:id',async c=>{
     rouletteProbation(r.db,r.user.id),
   ])
   return c.json({...summary(m,r.user.id),nicknames:[nicknames.get(m.host)??null,m.guest===null?null:nicknames.get(m.guest)??null],version:m.version,board:m.board?boardView(JSON.parse(m.board) as Board,s):null,
-    messages:messages.results,emotes,canChat:m.status==='playing' && !!r.entry,reward:pass,probation,
+    ai_levels:AI_LEVELS.map(({id,name,help})=>({id,name,help})),messages:messages.results,emotes,canChat:m.status==='playing' && !!r.entry,reward:pass,probation,
     hell:r.hell,origin:r.entry?.origin??null,abyss_id:hellEntry?r.abyssId:null})
 })
 
