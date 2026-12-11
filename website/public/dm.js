@@ -94,8 +94,10 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,muteHost
     const bottom=innerWidth<=760?(document.querySelector('.mobile-nav')?.getBoundingClientRect().height||0):0
     shell.style.height=Math.max(260,vh-shell.getBoundingClientRect().top-bottom-8)+'px'}
   visualViewport?.addEventListener('resize',fit);addEventListener('resize',fit);requestAnimationFrame(fit)
-  let searchTimer=0,searchAbort=null,threadTimer=0,listTimer=0,nonce=null,nonceBody='',nonceBodyKey='',readFrame=0
-  function cleanup(){state.closed=true;view.abort();stopPoll();composer?.destroy();clearTimeout(searchTimer);clearInterval(threadTimer);clearInterval(listTimer);searchAbort?.abort();document.removeEventListener('visibilitychange',onVisible);visualViewport?.removeEventListener('resize',fit);removeEventListener('resize',fit)
+  let searchTimer=0,searchAbort=null,threadTimer=0,listTimer=0,nonce=null,nonceBody='',nonceBodyKey='',readFrame=0,posting=null
+  // 换会话、离开私信：没发的字、图和文件按会话收进草稿（编辑消息时收编辑前的草稿）；已交给服务端的那条不收，免得发出去了又放回输入框
+  function keepDraft(){if(me&&!state.closed&&state.threadId&&posting!==view)composer?.keep(me.id+':'+state.threadId,state.edit?editDraft?.body||'':input.value)}
+  function cleanup(){keepDraft();state.closed=true;view.abort();stopPoll();composer?.destroy();clearTimeout(searchTimer);clearInterval(threadTimer);clearInterval(listTimer);searchAbort?.abort();document.removeEventListener('visibilitychange',onVisible);visualViewport?.removeEventListener('resize',fit);removeEventListener('resize',fit)
     removeEventListener('focus',onActive);removeEventListener('jh-chat-active',onActive);removeEventListener('jh-dm-changed',onDmChanged);cancelAnimationFrame(readFrame);muteHost?.replaceChildren()}
   onLeave(cleanup)
   if(!me){side.replaceChildren(node('p','dm-empty','登录后可以与其他成员私信'));pane.replaceChildren();return cleanup}
@@ -159,7 +161,7 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,muteHost
   }
   function setHistory(value){state.history=value;latest.hidden=!value}
   function clearPeer(){
-    view.abort();view=new AbortController();stopPoll()
+    keepDraft();view.abort();view=new AbortController();stopPoll()
     state.peer=null;state.draft=null;state.threadId=0;state.newest=0;state.since=0;state.lastRead=0;state.readingThrough=0;state.muted=false;state.unreadFrom=0;muteHost?.replaceChildren()
     state.loading=false;state.sending=false;state.edit=null;editDraft=null
     composer?.clear();setInput('');nonce=null;nonceBody='';nonceBodyKey='';setContext(null,false,false)
@@ -302,7 +304,8 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,muteHost
       const payload=JSON.stringify([body,media,reply?.id||0]);if(nonceBodyKey!==payload){nonce=null;nonceBodyKey=payload}
       nonceBody=body
       const key=nonce||(nonce=crypto.randomUUID().replaceAll('-',''))
-      const data=await post(threadId?`/dm/threads/${threadId}/messages`:`/dm/users/${draft.id}/messages`,{body,media,reply_to:reply?.id||0,nonce:key})
+      posting=request
+      const data=await post(threadId?`/dm/threads/${threadId}/messages`:`/dm/users/${draft.id}/messages`,{body,media,reply_to:reply?.id||0,nonce:key}).finally(()=>{if(posting===request)posting=null})
       if(!isCurrent(request))return
       composer?.clear();setInput('');nonce=null;setContext(null,false,false);notice.hidden=true
       if(!threadId){navigate('/dm/'+data.thread_id);return}
@@ -318,7 +321,7 @@ export function renderDmPage(root,{path,me,navigate,onLeave,sidebarHost,muteHost
   function onDmChanged(){loadThreads();pollThread()}
   addEventListener('focus',onActive);addEventListener('jh-chat-active',onActive);addEventListener('jh-dm-changed',onDmChanged)
   const initialThread=state.threadId,draftId=Number(path.match(/^\/dm\/new\/(-?\d+)$/)?.[1]||0)
-  clearPeer();loadThreads();if(initialThread){state.threadId=initialThread;loadMessages(false,true)}
+  clearPeer();loadThreads();if(initialThread){state.threadId=initialThread;composer?.restore(me.id+':'+initialThread);loadMessages(false,true)}
   else if(draftId){const request=view;api('/dm/users/'+draftId,{signal:request.signal})
     .then(data=>{if(isCurrent(request)){state.draft=data.user;showPeer(data.user);input.focus()}})
     .catch(error=>{if(isCurrent(request))report(error)})}

@@ -9008,8 +9008,15 @@ function mediaTray({ forWhat = 'meme', max = MAX_FILES } = {}) {
   }
   t.clear = () => { t.releaseLocal(); t.items.forEach(cancel); t.items = []; input.value = ''; changed() }
   t.busy = () => t.items.some((it) => it.state === 'up')
+  // 传好超过 23 小时的服务端可能已清掉，重新走一遍上传（没过期的部分直接用缓存）：接回草稿时和发送前各查一次
+  t.renew = () => {
+    const old = t.items.filter((it) => it.state === 'ok' && [...(it.uploads?.values() || [])].some((u) => Date.now() - u.at >= 23 * 3600000))
+    old.forEach(start)
+    if (old.length) draw()
+  }
   // 发送时：失败的再试一次，等全部传完，返回给接口的 [{key, poster, w, h, kind}]
   t.media = async () => {
+    t.renew()
     t.items.filter((it) => it.state === 'err').forEach(start)
     draw()
     await Promise.all(t.items.map((it) => it.job))
@@ -9529,6 +9536,16 @@ function packetAffectsBagBadge(message) {
 }
 // 草稿正文按账号和群保留在当前页面，切换群或聊天面板时可以恢复。
 const chatTextDrafts = new Map()
+// 没发的图 / 视频托盘也按账号和群留着（还在传的接着传），重建聊天面板时原样接回去
+const chatTrayDrafts = new Map()
+// 附件草稿（群聊托盘、私信）只留最近 6 份：同一处的旧草稿和挤出去的最早一份都释放掉（预览地址、还在传的上传）
+function keepDraft(map, key, draft, release) {
+  const old = map.get(key)
+  map.delete(key)
+  if (old && old !== draft) release(old)
+  map.set(key, draft)
+  for (const [k, d] of map) { if (map.size <= 6) break; map.delete(k); release(d) }
+}
 // 一个群的消息区 + 输入框：站内群聊页、飞书伪装、LINUX DO 聊天抽屉共用，外观由各自的 CSS 决定
 function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) {
   const st = { first: 0, last: 0, more: true, busy: false, olderFailed: false, since: 0, items: [], unreadAt: null, stick: true, done: false,
@@ -10668,6 +10685,9 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
     if (st.lost) return
     st.lost = true
     chatTextDrafts.delete(positionKey)
+    chatTrayDrafts.get(positionKey)?.clear()
+    chatTrayDrafts.delete(positionKey)
+    for (const job of [...inflight]) job.settle()
     chatReads.reset(g.id)
     MEMBERS.delete(g.id)
     destroy()
@@ -11120,7 +11140,23 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
     }
   }
   const uploadPurpose=g.abyss?'abyss':'chat'
-  let att = attachSlot(uploadPurpose)
+  // 和正文一样接回上次没发的托盘；收起来太久的重新上传
+  let att = userId && !g.abyss ? chatTrayDrafts.get(positionKey) : undefined
+  if (att) { chatTrayDrafts.delete(positionKey); att.renew() } else att = attachSlot(uploadPurpose)
+  // 离开后才发失败的消息交回开着的同群面板：字接在输入框后面，输入框里没有图就连图一起放回去
+  const takeBack = (key, text, tray) => {
+    if (key !== positionKey || !active() || st.lost || g.abyss) return false
+    if (tray && !att.items.length) swapTray(tray)
+    else tray?.clear()
+    if (text) {
+      if (st.editing) setEdit(null, false)
+      const cur = ta.value.trim()
+      ta.value = cur ? cur + '\n' + text : text
+      grow()
+      rememberTextDraft()
+    }
+    return true
+  }
   function replyWaitingForRecovery() {
     if (!readingRecovery || !st.reply) return false
     toast('正在核对要回复的消息，请稍候')
@@ -11214,18 +11250,38 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
     setReply(null)
     if (followSend && !st.followPaused) toBottom()
     else drawDown()
+    // 点了发送再离开这个群（回列表、换群）：图传完照样发出去，只是不再动界面；换了账号或被移出群就不发了
+    const sendable = () => S.me?.id === userId && !st.lost
+    // 离开以后才发失败（或失败了没处理就离开）：提示一声，字和图放回输入框。
+    // 这个群又开着（回列表马上又进来）就交给开着的面板，不然收进草稿；字接在已有的后面，已经有待发的图就只能丢掉这条的图
+    const unsent = job.unsent = () => {
+      const tray = job.tray
+      job.tray = null
+      job.settle()
+      tray?.releaseLocal()
+      const text = only ? '' : body
+      if (!sendable() || g.abyss || (!text && !tray)) return tray?.clear()
+      toast('有一条消息没发出去，已放回输入框', 'err')
+      if ([...CHAT.panes].some((p) => p !== api_ && p.takeBack?.(positionKey, text, tray))) return
+      const cur = chatTextDrafts.get(positionKey)?.text
+      if (text) chatTextDrafts.set(positionKey, { text: cur ? cur + '\n' + text : text })
+      if (tray && !chatTrayDrafts.has(positionKey)) keepDraft(chatTrayDrafts, positionKey, tray, (t) => t.clear())
+      else tray?.clear()
+    }
     const go = async () => {
-      if (job.done || job.busy || !active() || permission !== permissionRevision) return
+      if (job.done || job.busy || !sendable() || permission !== permissionRevision) return
       job.busy = true
+      job.failed = false
       state.textContent = '发送中…'
       state.classList.remove('err')
       try {
         const media = job.tray ? (job.media ||= await job.tray.media()) : undefined
-        if (job.done || !active() || permission !== permissionRevision) return
+        if (job.done || !sendable() || permission !== permissionRevision) return
         const started = deliveryRevision
         // 重试复用这一条发送的标识。新发送即使内容相同，也使用独立标识。
         if (!job.tries) job.anonState = findGroup(g.id)?.anon
         const { message: saved } = await api(`/chat/groups/${g.id}/messages`, { method: 'POST', body: { command_id: job.commandId, body, reply_to: job.reply?.id || 0, media, retry: job.tries++ > 0 || undefined } })
+        if (st.destroyed) return job.settle()
         if (!active() || permission !== permissionRevision) return
         const message = latestMessage(saved, null, started)
         if (!job.done) job.settle(message)
@@ -11237,12 +11293,18 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
         else {add([message], 'live', false, null, st.realtimeLive);if (stick && !st.followPaused) toBottom();else drawDown()}
       } catch (e) {
         if (job.done) return
+        if (st.destroyed) return unsent()
+        job.failed = true
         if (keepReplyPosition && histEl) toast((repeat ? '复读' : '回复') + '未发送，请回到当前聊天重试', 'err')
         state.classList.add('err')
         state.replaceChildren('没发出去：' + e.message + ' ',
           h('button', { class: 'btn-text', type: 'button', onclick: go }, '重试'),
           h('button', { class: 'btn-text', type: 'button', onclick: () => {
+            // 输入框里没有待发的图：这条的图也放回去，不用重新选
+            const tray = !att.items.length && job.tray
+            if (tray) job.tray = null
             job.settle()
+            if (tray) { tray.releaseLocal(); swapTray(tray) }
             if (!ta.value) { ta.value = body; grow(); rememberTextDraft() }
           } }, '撤回到输入框'))
       } finally { job.busy = false }
@@ -11259,9 +11321,9 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
   let sendChain = Promise.resolve()
   const inflight = []
   const pending = h('div', { class: 'cm-pending' })
-  function swapTray() {
+  function swapTray(next = attachSlot(uploadPurpose)) {
     const old = att
-    att = attachSlot(uploadPurpose)
+    att = next
     old.el.replaceWith(att.el)
     old.input.replaceWith(att.input)
   }
@@ -11420,6 +11482,12 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
   function destroy() {
     if (st.destroyed) return
     rememberTextDraft()
+    // 没发的图 / 视频按群收起来，下次进这个群接着用；不收的就地释放（预览地址、还在传的上传）。
+    // att 一直是输入框自己的托盘：点发送时已交给消息、换上了新的，不会清掉正在发的那条
+    if (userId && active() && !st.lost && !g.abyss && att.items.length) keepDraft(chatTrayDrafts, positionKey, att, (t) => t.clear())
+    else att.clear()
+    // 显示「没发出去」、没点重试 / 撤回就离开的：同样放回草稿
+    for (const job of [...inflight]) if (job.failed && !job.busy && !job.done) job.unsent()
     if (active()) void chatReads.flush(g.id)
     drawLifetime.abort()
     savePosition()
@@ -11604,7 +11672,7 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
     if (before.endsWith('@' + username + ' ')) return ta.focus()
     insertAtCursor(ta, (/\S$/.test(before) ? ' ' : '') + '@' + username + ' ')
   }
-  const api_ = { el, poll, destroy, update, updateFields, actionTicket, setReply, setEdit, recalled, quoteMsg, jumpTo, gallery, search, atUser, openBotSpace, openActivity, redrawLinkPreviews, send: (t) => send(t), focus: () => ta.focus(), group: g, st }
+  const api_ = { el, poll, destroy, update, updateFields, actionTicket, setReply, setEdit, recalled, takeBack, quoteMsg, jumpTo, gallery, search, atUser, openBotSpace, openActivity, redrawLinkPreviews, send: (t) => send(t), focus: () => ta.focus(), group: g, st }
   mainView.pane = api_
   // 消息上的右键 / 左滑：委托在整个 pane 上（跟着 pane 进小窗 document），按消息所在列表找视图和消息。
   // 发送中的占位不在任何列表里，自然不管
@@ -15081,8 +15149,11 @@ function disguiseBtn(skin, mark, name, desc) {
 // ---------- 路由 ----------
 
 let dmRouteSeq = 0
+// 私信没发的字、图和文件按账号和会话留在当前页面：换会话、离开私信再回来还在（份数上限见 keepDraft）
+const dmDrafts = new Map()
 function createDmComposer(topBarsToggle){
-  const input=richInput({placeholder:'发一条私信',label:'私信消息'}),tray=attachSlot('dm'),files=[],controllers=new Set()
+  const input=richInput({placeholder:'发一条私信',label:'私信消息'}),controllers=new Set()
+  let tray=attachSlot('dm'),files=[]
   const form=h('form',{class:'cm-compose dm-rich-compose'}),send=h('button',{type:'submit',class:'cm-ibtn dm-send',title:'发送','aria-label':'发送私信'},icon('send'))
   const fileList=h('div',{class:'dm-file-drafts'}),fileInput=h('input',{type:'file',multiple:true,class:'sr-only',tabindex:-1,'aria-hidden':'true'})
   let alive=true,enabled=false,editing=false
@@ -15104,9 +15175,20 @@ function createDmComposer(topBarsToggle){
   form.append(tray.el,tray.input,fileInput,fileList,input,toolbar)
   acceptImages(form,input,{add:items=>{if(editing||!enabled){toast('请结束编辑或等待发送完成后添加附件','err');return}tray.add(items)}});sendOnEnter(input,()=>{if(enabled)form.requestSubmit()})
   input.addEventListener('input',()=>{input.style.height='auto';input.style.height=Math.min(160,input.scrollHeight)+'px'})
+  const useTray=next=>{tray.el.replaceWith(next.el);tray.input.replaceWith(next.input);tray=next}
   return {form,input,send,hasMedia:()=>files.length+tray.items.length>0,
-    async media(){const result=await tray.media();for(const f of files){if(!f.key){const controller=new AbortController();controllers.add(controller);try{f.key=(await uploadFile(f.file,'dm','file',controller.signal)).key}finally{controllers.delete(controller)}}result.push({key:f.key,name:f.file.name})}if(!alive)throw Error('窗口已关闭');if(result.length>12)throw Error('每条消息最多12个附件');return result},
+    async media(){const result=await tray.media();for(const f of files){if(!f.key||Date.now()-f.at>=23*3600000){const controller=new AbortController();controllers.add(controller);try{f.key=(await uploadFile(f.file,'dm','file',controller.signal)).key;f.at=Date.now()}finally{controllers.delete(controller)}}result.push({key:f.key,name:f.file.name})}if(!alive)throw Error('窗口已关闭');if(result.length>12)throw Error('每条消息最多12个附件');return result},
     clear(){tray.clear();files.length=0;drawFiles();input.value='';input.style.height=''},
+    // 换会话、离开私信时把没发的收起来，输入框随即清空；发出去以后 clear 掉的就不留了
+    keep(key,text){const t=tray.items.length?tray:null;if(!text.trim()&&!t&&!files.length)return
+      keepDraft(dmDrafts,key,{text,tray:t,files},d=>d.tray?.clear())
+      if(t)useTray(attachSlot('dm'))
+      files=[];drawFiles();input.value='';input.style.height=''},
+    // 接回草稿：托盘里传好超过 23 小时的重传；文件传好超过 23 小时的发送时重新上传（见 media）
+    restore(key){const d=dmDrafts.get(key);if(!d)return;dmDrafts.delete(key)
+      if(d.tray){tray.clear();useTray(d.tray);d.tray.renew()}
+      files=d.files;drawFiles()
+      if(d.text){input.value=d.text;input.dispatchEvent(new Event('input'))}},
     setEnabled(value){enabled=value;input.contentEditable=String(value);form.classList.toggle('is-disabled',!value);toolbar.querySelectorAll('button:not(.chat-bars-toggle)').forEach(b=>b.disabled=!value||(editing&&b.classList.contains('dm-attach-button')))},
     setEditing(value){editing=value;form.classList.toggle('is-editing',value);toolbar.querySelectorAll('.dm-attach-button').forEach(b=>b.disabled=!enabled||value)},
     destroy(){alive=false;controllers.forEach(c=>c.abort());tray.clear()}}
