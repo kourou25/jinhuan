@@ -1,3 +1,4 @@
+import {watchRouletteInvitations} from '/abyss-roulette-invitations.js?v=1'
 const pending=new Map()
 const displayed=new Set()
 let running=false
@@ -78,6 +79,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden) void drai
 // 主站通过群列表推送；独立页面只轮询本账号待显示的公告。
 let watching=false
 export function watchRouletteCrowns() {
+  watchRouletteInvitations()
   if(watching||window!==window.top) return
   watching=true
   let reading=false,viewer=null

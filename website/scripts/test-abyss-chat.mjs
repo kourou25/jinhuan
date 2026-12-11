@@ -60,7 +60,7 @@ try {
     const send=db.prepare("INSERT INTO chat_messages(group_id,user_id,body,created_at,updated_at) VALUES(?,?,'backfill',?,?)")
     for(let i=0;i<126;i++) send.run(gid,member,now-(1+i%14)*86400,now)
   }
-  applyChatRealtimeTestMigrations(db,269)
+  applyChatRealtimeTestMigrations(db,270)
   assert.equal(db.prepare('SELECT messages FROM site_activity_chat_totals WHERE user_id=?').get(member).messages,252)
   assert.equal(db.prepare('SELECT count(*) n FROM site_activity_login_days WHERE user_id=?').get(member).n,15)
   qualify(below,251);qualify(other,252);qualify(exceptional,252)

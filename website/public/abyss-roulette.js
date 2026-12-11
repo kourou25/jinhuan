@@ -1,4 +1,5 @@
 import {rouletteNickname} from '/abyss-roulette-nickname.js?v=1'
+import {requestRouletteInvitation} from '/abyss-roulette-invitations.js?v=1'
 
 const cards = {
   lens: ['窥镜', '私下查看下一枚印记。'],
@@ -65,6 +66,8 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
   }
   const wake=()=>{if(!document.hidden) void refresh()}
   const turnClock=setInterval(()=>{
+    const invitation=content.querySelector('[data-invite-deadline]')
+    if(invitation) invitation.textContent='邀请剩余 '+Math.max(0,Math.ceil(Number(invitation.dataset.inviteDeadline)-Date.now()/1000))+' 秒，超时自动撤回'
     const clock=content.querySelector('[data-turn-deadline]')
     if(!clock) return
     const seconds=Math.max(0,Math.ceil(Number(clock.dataset.turnDeadline)-Date.now()/1000))
@@ -248,16 +251,21 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
     const nodes=[h('h3',null,names[0],' 对 ',names[1]||'待应战玩家')]
     if(probation.length&&(status==='waiting'||status==='playing')&&seat!==null) nodes.push(probationNotice())
     if(status==='waiting') {
-      nodes.push(note('等待应战。'))
+      nodes.push(note(data.invitation?'等待 '+names[1]+' 接受邀请。':'等待应战。'))
+      if(data.invitation) nodes.push(h('p',{role:'timer','data-invite-deadline':data.invitation.deadline},'邀请限时 30 秒'))
       if(seat===0) nodes.push(row(
         ...(onMinimize?[button('小窗等待',onMinimize)]:[]),
         button('撤回赌局',()=>submit(tablePath()+'/cancel',{},()=>go('lobby')))))
-      else {
+      else if(!data.invitation||data.invitation.mine) {
         const picker=originPicker(data)
         if(picker) nodes.push(picker)
         nodes.push(risk(hell,[button('接受赌局',()=>submit(tablePath()+'/join',{accept_risk:accepted,accept_retry:accepted,origin:sourceGroup}),true)]))
+        if(data.invitation) nodes.push(button('拒绝邀请',()=>submit(tablePath()+'/decline',{})))
       }
-    } else if(status==='closed') nodes.push(note('这张桌已关闭，本局不计战绩。'))
+      else nodes.push(note('这是定向邀请，仅受邀玩家可以接受。'))
+    } else if(status==='closed') nodes.push(note(data.invitation?
+      ({rejected:'对方拒绝了邀请，赌局已撤回。',expired:'三十秒内无人接受，邀请已过期并撤回。',cancelled:'邀请已撤回。'}[data.invitation.state]||'邀请已撤回。'):
+      '这张桌已关闭，本局不计战绩。'))
     else if(b) {
       nodes.push(h('div',{class:'roulette-fighters'},names.map((name,i)=>h('div',{class:'roulette-fighter'+(status==='playing'&&b.turn===i?' current':'')},
         h('strong',null,rouletteNickname(h('span',null,name),{roulette_nickname:data.nicknames?.[i]}),seat===i?'（我）':''),h('span',null,'生命 '+b.hp[i]+' / '+(b.maxHps?.[i]??b.maxHp??3)+' · 手牌 '+b.handSizes[i]),
@@ -286,6 +294,7 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
         }
       } else {
         nodes.push(h('p',{class:'roulette-turn',role:'status'},names[data.winner]+' 获胜'))
+        if(seat!==null&&data.winner!==seat) nodes.push(button('复仇，再来一把',()=>void requestRouletteInvitation({groupId:group,rematchId:data.id,targetLabel:names[data.winner]}).catch(e=>{errorBox.textContent=e.message}),true))
         const reward=data.reward
         if(data.winner===seat && reward?.match_id===data.id) {
           nodes.push(note('下地狱处罚已取消，原群放逐禁言已解除，保护至 '+protectionTime(reward.protected_until)+'。'))

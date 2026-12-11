@@ -1,4 +1,5 @@
 import {settleRouletteTimeouts} from './abyss-roulette-timeouts.ts'
+import {settleRouletteInvitations} from './abyss-roulette-invitations.ts'
 export type RouletteProbation = {group_id:number;deadline:number;penalty_seconds:number;attempts:number;active_match:string|null}
 
 export async function rouletteProbation(db:D1Database,uid:number) {
@@ -8,6 +9,7 @@ export async function rouletteProbation(db:D1Database,uid:number) {
 
 // 请求和定时任务共用原子结算。离线也执行，晚调度不会延长实际禁言期限。
 export async function settleRouletteProbation(db:D1Database,uid?:number) {
+  await settleRouletteInvitations(db)
   await settleRouletteTimeouts(db)
   const rows=db.prepare(`SELECT match_id FROM abyss_roulette_probation_due ${uid===undefined?'':'WHERE user_id=?'}`)
   const due=await (uid===undefined?rows:rows.bind(uid)).all<{match_id:string}>()

@@ -1,4 +1,4 @@
-# 恶魔轮盘数据库升级（0265–0269）
+# 恶魔轮盘数据库升级（0265–0270）
 
 这份说明适用于已升级到 `0264_chat_one_join_review.sql` 的尽欢站点。轮盘使用现有群聊主库 `meme-hall`。升级时只调整数据库结构，账号、群成员、聊天消息和已有禁言继续使用原表。轮盘战绩从玩家第一次完成对局开始记录。[0265 迁移 SQL](../migrations/0265_abyss_roulette.sql)
 
@@ -43,7 +43,7 @@ node deploy/release.mjs
 npx wrangler d1 migrations list DB --remote
 ```
 
-迁移记录完整、已到 0264 的库会列出 `0265_abyss_roulette.sql`、`0266_abyss_roulette_nicknames.sql`、`0267_abyss_roulette_departure_tiers.sql`、`0268_abyss_roulette_probation.sql` 和 `0269_abyss_roulette_turn_timeout.sql`。已到 0265 的库执行 0266–0269，已到 0266 的库执行 0267–0269，已到 0267 的库执行 0268–0269，已到 0268 的库只执行 0269。核对清单后执行升级，通过下面的数据库验收，再用项目的 `npm run deploy:go` 发布新版 Worker。
+迁移记录完整、已到 0264 的库会列出 0265–0270 六个轮盘迁移文件。按当前已记录的编号依次补齐，已到 0268 的库执行 0269 和 0270，已到 0269 的库只执行 `0270_abyss_roulette_invitations.sql`。核对清单后执行升级，通过下面的数据库验收，再用项目的 `npm run deploy:go` 发布新版 Worker。
 
 ```bash
 npx wrangler d1 migrations apply DB --remote
@@ -207,3 +207,28 @@ node scripts/test-abyss-roulette-balance.mjs
 BALANCE_LEVELS=emperor,death node scripts/test-abyss-roulette-balance.mjs
 BALANCE_PAIRS=20 BALANCE_PLAYER=death BALANCE_LEVELS=emperor,death node scripts/test-abyss-roulette-balance.mjs
 ```
+
+## 0270 定向 PK 与复仇邀请
+
+[0270 迁移 SQL](../migrations/0270_abyss_roulette_invitations.sql) 在既有赌桌上增加受邀者、对外显示名、邀请来源、处理状态、复仇链和次数；增加查询索引及邀请通知、到期与指定对手校验触发器，不新增表。已有公开赌桌继续按原逻辑等待，只有新建的定向邀请限时三十秒。
+
+在聊天头像上右键或长按，选择「邀请 PK」，确认处罚后建立定向赌桌。只允许服务端从本人可见消息解析目标，匿名群不会将真实 ID 传给客户端。对手须有本群入桌资格，双方没有占用中的座位，受邀者同时最多有一个待处理的定向邀请。旁人可观战，不能抢占受邀席位。
+
+在线玩家通过账号级推送收到原生弹窗，其他主站页面也接收；独立页面和实时连接不可用时每五秒补查。接受前提示处罚并要求确认，成功后双方进入同一对局，桌主的小窗自动展开。拒绝、超时或桌主手动撤回均关闭该桌、释放座位，不计胜负也不增加处罚；小窗提供直接撤回按钮。服务端使用创建后 30 秒的截止时间，恰好到期便拒绝开战，离线也不占用过期座位；请求和定时任务清理最终状态。
+
+败者可在结算页选择「复仇，再来一把」。真人复仇仍须刚才的对手在三十秒内接受，拒绝即撤回。AI 自动接受，沿用原来的等级。复仇链从原始对局延伸，按每位发起者分别计数；再次发出（即使上一邀请被拒绝或撤回）会增加发起次数，同一请求重放不重复计数。开局公告为「xx 向 xx 发起了第 x 次复仇」，不再重复普通的开桌、应战文案。最终胜负仍正常结算。
+
+复仇沿用原有缓刑：三分钟翻盘期限不重置，再挑战的五分钟加时仅在实际开打时收取，发出、拒绝、撤回或超时不收费。真人重复对手及所有 AI 的特殊身份仍按原连胜去重规则计算。
+
+新版应用上线前按上文流程执行 0270。核对：
+
+```sql
+SELECT COUNT(*) AS applied FROM d1_migrations WHERE name='0270_abyss_roulette_invitations.sql';
+SELECT name FROM pragma_table_info('abyss_roulette_matches')
+WHERE name IN ('invited_user','invited_name','invited_ref','invite_state','revenge_root','revenge_count');
+PRAGMA foreign_key_check;
+```
+
+预期迁移记录一条、六个字段、外键检查零行。表和视图数量与 0269 相同。自托管发布脚本会先备份再迁移；D1 先执行 `migrations list` 核对，再执行 `migrations apply`。0270 不追补历史邀请或复仇次数。
+
+验收包含在 `node scripts/test-abyss-chat.mjs`，覆盖指定目标、防抢座、重复请求、接受/撤回并发、三十秒精确边界、拒绝不计分、复仇链计数、AI 难度保持及缓刑加时。设置 `ROULETTE_BROWSER=1` 还执行桌面右键、手机真实长按、非聊天页面弹窗、接受自动入局、拒绝、小窗撤回、过期及 AI 复仇的 Chromium 验收。

@@ -56,6 +56,7 @@ import {mountRoulette} from '/abyss-roulette.js?v=1'
 import {rouletteNickname,updateRouletteNickname} from '/abyss-roulette-nickname.js?v=1'
 import {createRouletteWindow} from '/abyss-roulette-window.js?v=1'
 import {presentRouletteCrowns} from '/abyss-roulette-crown.js?v=1'
+import {presentRouletteInvitations,watchRouletteInvitations,requestRouletteInvitation} from '/abyss-roulette-invitations.js?v=1'
 import {shiguangNameplate,shiguangSticker,animateShiguangMessage} from '/shiguang-host.js?v=472f7fbf'
 import {createSkinStatusAlerts} from '/skin-status-alerts.js?v=472f7fbf'
 import {communityClass,communityName,communityEntries,loadCommunitySkins,observeCommunitySkinDocument} from '/community-skins.js?v=20261126'
@@ -6666,11 +6667,12 @@ function presentRouletteProbation(groups,userId) {
     h('span',null,'未能翻盘将在「'+group.name+'」禁言 '+p.penalty_seconds/60+' 分钟。'),
     h('button',{type:'button',class:'btn abyss-primary',onclick:()=>{if(S.me?.id===userId) openRoulette(group.id)}},'去翻盘'))
 }
-function openRoulette(groupId,tableId) {
-  if(rouletteWindow) {rouletteWindow.restore();return}
+function openRoulette(groupId,tableId,replace=false) {
+  if(rouletteWindow) {if(replace) rouletteWindow.close();else {rouletteWindow.restore();return}}
   closePop()
   const userId=S.me?.id
   const session=createRouletteWindow({h,onClose:()=>{if(rouletteWindow===session) rouletteWindow=null},
+    onCancel:async data=>{try {await api('/chat/groups/'+data.group_id+'/roulette/tables/'+data.id+'/cancel',{method:'POST'})}catch(e){toast(e.message,'err')}},
     onAccepted:()=>toast('有人接下了你的赌局，开战！','ok')})
   rouletteWindow=session
   mountRoulette(session.host,{h,api,onRemoval,groupId,tableId,groups:()=>CHAT.groups,
@@ -6689,6 +6691,10 @@ function openRoulette(groupId,tableId) {
     toast(result.tier>=5?'已出狱。十分钟内可在原群成员列表或头像菜单直接放逐。':'已离开地狱','ok')
   }})
 }
+for(const kind of ['created','accepted']) window.addEventListener('roulette-invitation-'+kind,e=>{
+  if(!S.me) return
+  e.preventDefault();openRoulette(e.detail.groupId,e.detail.tableId,true)
+})
 
 function closeModal(viaUser) {
   if (!S.modal) return
@@ -8456,6 +8462,7 @@ function applyGroups(d, userId, deliveryRevision) {
   noteInbox(d, userId)
   presentRouletteCrowns(d.roulette_crowns,userId,()=>S.me?.id===userId)
   presentRouletteProbation(d.groups,userId)
+  presentRouletteInvitations(d.roulette_invitations,userId,d.groups.flatMap(g=>g.roulette_probation?[g.roulette_probation]:[]))
   Object.assign(CHAT, { groups: d.groups, dmUnread: Math.max(0, Number(d.dm_unread)||0), dmLatest: d.dm_latest || null, gone: d.gone || [], canManage: d.can_manage, canCreate: !!d.can_create, loaded: true, at: Date.now() })
 }
 // 登录后订阅群列表推送；推送连着就不再定时拉 /chat/groups。服务端生成快照时不知道本地收到了哪些消息，
@@ -8468,7 +8475,13 @@ function ensureChatInbox() {
   stopInbox = null
   CHAT.inboxLive = false
   inboxUser = userId
-  if (!userId) {presentRouletteProbation([],null);return}
+  if (!userId) {presentRouletteProbation([],null);presentRouletteInvitations([],null);return}
+  watchRouletteInvitations({isLive:()=>CHAT.inboxLive,isViewer:uid=>S.me?.id===uid})
+  const link=new URL(location.href),table=link.searchParams.get('roulette')
+  if(table&&/^[a-f0-9]{32}$/.test(table)&&/^\/chat\/\d+$/.test(link.pathname)) {
+    link.searchParams.delete('roulette');history.replaceState(history.state,'',link)
+    openRoulette(Number(link.pathname.split('/').at(-1)),table,true)
+  }
   stopInbox = chatRealtime.watchInbox({
     groups(d) {
       if (S.me?.id !== userId) return
@@ -11615,11 +11628,30 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
     const m = v && id > 0 ? v.find(id) : null
     return m ? { msg, v, m } : null
   }
-  // 右键（安卓长按）消息：自己的操作菜单盖掉浏览器的；按住 Shift 还是浏览器菜单
+  let avatarHold=null,avatarTouch=null,avatarHeldUntil=0
+  const stopAvatarHold=()=>{clearTimeout(avatarHold);avatarHold=null}
+  el.addEventListener('touchstart',e=>{
+    stopAvatarHold();avatarTouch=null
+    const face=e.target.closest('.cm-face'),x=face&&msgAt(face)
+    if(!S.me||e.touches.length!==1||!x||x.m.mine||x.m.deleted||x.m.system_kind) return
+    const {clientX,clientY}=e.touches[0]
+    avatarTouch={x:clientX,y:clientY}
+    avatarHold=setTimeout(()=>{
+      avatarHeldUntil=Date.now()+1500
+      chatMenu(x.m,x.v.pane,{target:face,clientX,clientY,type:'touchstart'})
+      navigator.vibrate?.(10)
+    },550)
+  },{passive:true})
+  el.addEventListener('touchmove',e=>{if(avatarTouch&&(!e.touches[0]||Math.abs(e.touches[0].clientX-avatarTouch.x)>10||Math.abs(e.touches[0].clientY-avatarTouch.y)>10)) {stopAvatarHold();avatarTouch=null}},{passive:true})
+  el.addEventListener('touchend',e=>{if(avatarTouch&&Date.now()<avatarHeldUntil) e.preventDefault();stopAvatarHold();avatarTouch=null},{passive:false})
+  el.addEventListener('touchcancel',()=>{stopAvatarHold();avatarTouch=null},{passive:true})
+  onRemoval(el,stopAvatarHold)
+  // 右键与长按头像统一打开操作菜单；按住 Shift 仍是浏览器菜单。
   el.addEventListener('contextmenu', (e) => {
     const x = msgAt(e.target)
     if (!x) return
     const { msg, v, m } = x
+    if(e.target.closest('.cm-face')&&Date.now()<avatarHeldUntil) {e.preventDefault();return}
     // 触屏长按已打开视频查看器时，抑制随后产生的系统 contextmenu。
     const videoCell = e.target.closest('[data-video]')
     if (videoCell && Date.now() < Number(videoCell.dataset.contextUntil || 0)) { e.preventDefault(); return }
@@ -11628,10 +11660,7 @@ function chatPane(g, { onHead, targetDocument = document, topBarsToggle } = {}) 
     if (cell && !e.shiftKey) { e.preventDefault(); const media = (m.media?.length ? m.media.filter(it => it.k !== 'f') : m.image ? [{ u: m.image }] : []); const i = Number(cell.dataset.mi); const it = media[i]; if (it) chatMediaMenu(it, e, () => v.pane.gallery(m, i), () => chatMenu(m, v.pane, e), () => chatCopy(m)); return }
     if (e.shiftKey || !S.me) return
     if (m.deleted || msg.classList.contains('pending')) return
-    // 管理员右击头像时，由菜单明确选择 @ 或驱逐；普通成员仍可直接 @。
-    if (e.target.closest('.cm-face') && !canExile(m,v.pane) && (!m.mine || canAtSelf(g))) {
-      v.pane.atUser(m.mine ? S.me.username : m.user.anon ? pubName(m.user) : m.user.username)
-    }
+    if(e.target.closest('.cm-face')&&m.mine&&canAtSelf(g)) v.pane.atUser(S.me.username)
     e.preventDefault()
     chatMenu(m, v.pane, e)
   })
@@ -11942,8 +11971,8 @@ function chatMsg(m, { cont, pane, pending } = {}) {
   const canAt = !!(pane?.atUser && S.me && !m.mine)
   const card = (e) => userCard(m.user, e.currentTarget)
   const at = (e) => { if (!canAt) return card(e); e.preventDefault(); pane.atUser(m.user.anon ? pubName(m.user) : m.user.username) }
-  // 右键 / 长按头像 @TA 在 chatPane 的委托里做（主列表、历史层一样）
-  const faceTitle=canExile(m,pane)?`${who} · 右键或长按查看成员操作`:canAt?`${who} · 右键或长按 @TA`:m.mine&&pane?.atUser&&canAtSelf(pane.group)?`${who} · 右键或长按 @自己`:who
+  // 右键 / 长按头像操作在 chatPane 的委托里做（主列表、历史层一样）。
+  const faceTitle=!m.mine&&pane?.group&&!m.system_kind?`${who} · 右键或长按查看成员操作`:canAt?`${who} · 右键或长按 @TA`:m.mine&&pane?.atUser&&canAtSelf(pane.group)?`${who} · 右键或长按 @自己`:who
   const protected52=isOwner52Suit(personalOf(m.user,'chat')?.id);const shieldColor=['green','blue','purple','black'][Math.abs(Number(m.id||0))%4];const face = h('button', { class: 'cm-face'+(protected52?' di52-protected-face':''), type: 'button', title: faceTitle, 'data-pop': 'u' + m.user.username, 'data-di52-protected': protected52?'true':null, 'data-di52-shield': protected52?shieldColor:null, onclick: card }, framedAvatar(m.user, 36, who), protected52&&h('span',{class:'di52-shield','aria-hidden':'true'}))
   const botMessage = m.system_kind === 'chat_bot'
   const body = []
@@ -12299,13 +12328,14 @@ function chatMenu(m, pane, e) {
   const normalVideo = it => it?.k === 'v' && !!it.v && !it.b && !it.o
   const videoIndex = clickedIndex >= 0 && normalVideo(media[clickedIndex]) ? clickedIndex : media.findIndex(normalVideo)
   const key = 'cmm' + m.id
-  const avatarActions=!!e.target.closest?.('.cm-face')&&canExile(m,pane)
+  const avatarActions=!!e.target.closest?.('.cm-face')&&pane?.group&&!m.mine&&!m.deleted&&!m.system_kind
   if(avatarActions) {
     const grant=directExileGrant(m.group_id)
     openPop(anchor,h('div',{class:'menu-list'},
       item('@TA','at',()=>pane.atUser(m.user.anon ? pubName(m.user) : m.user.username)),
-      grant&&item('狱印 · 直接放逐十分钟','lock',()=>startChatExile(m.group_id,{message_id:m.id},grant,pane),'danger'),
-      (S.me?.owner||(S.me?.chat_admin??CHAT.canManage))&&item('驱逐','lock',()=>startChatExile(m.group_id,{message_id:m.id},null,pane),'danger')),
+      item('邀请 PK','dice',()=>void requestRouletteInvitation({groupId:m.group_id,messageId:m.id,targetLabel:pubName(m.user)}).catch(e=>toast(e.message,'err'))),
+      canExile(m,pane)&&grant&&item('狱印 · 直接放逐十分钟','lock',()=>startChatExile(m.group_id,{message_id:m.id},grant,pane),'danger'),
+      canExile(m,pane)&&(S.me?.owner||(S.me?.chat_admin??CHAT.canManage))&&item('驱逐','lock',()=>startChatExile(m.group_id,{message_id:m.id},null,pane),'danger')),
       {key:'exile-'+m.id,cls:'pop-menu',align:'left'})
     return
   }
