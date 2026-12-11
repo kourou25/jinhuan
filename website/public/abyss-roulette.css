@@ -3,6 +3,10 @@ dialog.roulette-window { box-sizing:border-box; padding:1.15rem; border:1px soli
 dialog.roulette-window::backdrop { background:rgba(10,10,10,.62); backdrop-filter:blur(6px) }
 .roulette-mini { box-sizing:border-box; position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:45; display:grid; gap:.5rem; width:min(19rem,calc(100vw - 2rem)); padding:1rem; border:1px solid var(--line); border-radius:1rem; background:var(--surface); color:var(--text); box-shadow:var(--shadow-lg); overflow-wrap:anywhere }
 .roulette-mini[hidden] { display:none }
+dialog.roulette-invitation { box-sizing:border-box; width:min(30rem,94vw); max-height:90dvh; overflow:auto; padding:1.25rem; border:1px solid var(--line,#555); border-radius:1rem; background:var(--surface,#222); color:var(--text,#eee); box-shadow:var(--shadow-lg); overflow-wrap:anywhere }
+dialog.roulette-invitation::backdrop { background:rgba(10,10,10,.62); backdrop-filter:blur(5px) }
+.roulette-invitation h2 { margin-top:0; font-size:1.2rem }
+.roulette-invitation .roulette-actions { margin-top:1rem }
 .roulette-mini>span { font-size:.85rem; color:var(--text-2) }
 .roulette { line-height:1.55; overflow-wrap:anywhere }
 .roulette-controls { border:0; margin:0; padding:0; min-width:0 }

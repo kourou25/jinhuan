@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {testRouletteNicknames} from './test-abyss-roulette-nicknames.mjs'
 import {testRouletteProbation} from './test-abyss-roulette-probation.mjs'
+import {testRouletteInvitations} from './test-abyss-roulette-invitations.mjs'
 
 const nonce=()=>randomUUID().replaceAll('-','')
 const now=()=>Math.floor(Date.now()/1000)
@@ -132,6 +133,9 @@ export async function testAbyssRoulette({db,fixture,qualify,tickets,address,grou
   assert.equal(receipt(hero).streak,1)
   assert.equal(receipt(hero).streak_until,deadline)
   assert.equal(receipt(hero).protected_until,one('SELECT finished_at FROM abyss_roulette_matches WHERE id=?',twice.split('/').at(-1)).finished_at+300)
+  await beatKeeper(await open(group,hero,'pc',{ai_level:'death'}),hero)
+  assert.equal(receipt(hero).streak,1,'all AI difficulties share one credited opponent')
+  assert.equal(receipt(hero).streak_until,deadline)
   const win=await duel(group,hero,rivals[0],true)
   assert.equal(receipt(hero).streak,2)
   await duel(group,hero,rivals[0])
@@ -250,6 +254,7 @@ export async function testAbyssRoulette({db,fixture,qualify,tickets,address,grou
   testStreakClock(db,group,hero,rivals)
   await testRouletteNicknames({db,fixture,qualify,api,post,address,tickets,group,duel,open,move,beatKeeper,watcher})
   await testRouletteProbation({db,fixture,qualify,api,post,address,tickets,group,duel,open,move,beatKeeper})
+  await testRouletteInvitations({db,fixture,api,post,address,tickets,admin})
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
   console.log('Passed roulette HTTP acceptance: admin opt-in, seats and spectators, replayed and stale actions, group-only exile, immediate unmute, nonstacking protection, streaks, tier announcements, crown audience and direct-exile scope/expiry.')
 }

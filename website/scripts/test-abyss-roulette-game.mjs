@@ -286,6 +286,32 @@ for(const action of ['seal','steal']) {
   b.traps[1]={card:'debt',turns:2,preset:null}
   act(b,0,'steal');assert.deepEqual(b.hands[0],[]);assert.equal(b.hands[1].length,4)
 }
+// Asymmetric boss health and one-time player shields.
+{
+ const b=startBoard(random(10),'death')
+ assert.deepEqual(b.hp,[3,10]);assert.deepEqual(boardView(b,0).maxHps,[3,10]);assert.deepEqual(b.shield,[3,0])
+ b.turn=1;b.deck=[true,false,true];b.hands=[[],['double']]
+ act(b,1,'double');act(b,1,'opponent')
+ assert.equal(b.hp[0],3);assert.equal(b.shield[0],1)
+ b.turn=1;b.deck=[true,false];act(b,1,'opponent')
+ assert.equal(b.hp[0],3);assert.equal(b.shield[0],0)
+ b.turn=1;b.deck=[true,false];act(b,1,'opponent');assert.equal(b.hp[0],2)
+ b.turn=0;b.shield[0]=3;b.deck=[true,false];act(b,0,'self')
+ assert.equal(b.hp[0],1);assert.equal(b.shield[0],3,'self shots bypass shields')
+ b.hands[0]=['pawn'];assert.equal(play(b,0,'pawn'),false)
+ b.hp[0]=2;act(b,0,'pawn');assert.equal(b.hp[0],1);assert.equal(b.shield[0],3)
+ b.turn=0;b.hp=[1,7];b.deck=[false];b.shield=[1,0];act(b,0,'self')
+ assert.deepEqual(b.hp,[2,8]);assert.deepEqual(boardView(b,null).maxHps,[4,11]);assert.deepEqual(b.shield,[1,0])
+ b.turn=1;b.hp[1]=10;b.hands[1]=['heal','heal'];act(b,1,'heal');assert.equal(b.hp[1],11);assert.equal(play(b,1,'heal'),false)
+}
+{
+ const b=startBoard(random(10),'death');b.turn=1;b.deck=[true,false];b.hands[1]=['double']
+ b.traps[0]={card:'puppet',turns:2,preset:null}
+ act(b,1,'double');act(b,1,'opponent')
+ assert.equal(b.hp[0],3);assert.equal(b.shield[0],2,'paper reduces damage before shield absorption')
+ const old=fixture([],[]);old.aiLevel='death'
+ assert.deepEqual(boardView(old,0).maxHps,[3,3]);assert.deepEqual(boardView(old,0).shield,[0,0],'old matches do not gain new stats mid-game')
+}
 console.log('Passed seven-card mechanics, no private-card leaks, hand and health costs, no reward recursion, public wagers, traps, damage reduction and debt contracts.')
 console.log('Passed private readings, public traps, contracts, unlimited items, double damage/skips, legacy boards, one-health recovery per round, larger chambers and dynamic healing caps.')
 

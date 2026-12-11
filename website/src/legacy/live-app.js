@@ -94,6 +94,7 @@ import { autumn } from '../routes/autumn'
 import { chatPolls } from '../routes/chat-polls'
 import { chatExile } from '../routes/chat-exile'
 import { roulette, pendingRouletteCrowns } from '../routes/abyss-roulette'
+import { pendingRouletteInvitations } from '../services/abyss-roulette-invitations'
 import { chatExileViews, exileMutedText, requireGroupSpeaking } from '../services/chat-exile'
 import { rouletteProbation, settleRouletteProbation } from '../services/abyss-roulette-probation'
 import { botSpaceIds, mainStreamSql } from '../services/chat-bot-space'
@@ -12573,6 +12574,7 @@ app.get("/api/chat/groups", async (c) => {
 	const dmLatest = dmUnread?.last ? await c.env.DB.prepare(`SELECT m.id, m.thread_id, m.body, m.created_at, COALESCE(s.name, s.username) AS by FROM dm_messages m JOIN users s ON s.id = m.sender_id WHERE m.id = ?`).bind(dmUnread.last).first() : null;
 	return c.json({
 		roulette_crowns: (await pendingRouletteCrowns(c.env.DB,u.id)).results,
+		roulette_invitations: await pendingRouletteInvitations(c.env.DB,u.id),
 		can_manage: isChatAdmin(u),
 		can_create: false,
 		dm_unread: dmUnread?.n ?? 0,

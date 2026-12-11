@@ -18,6 +18,26 @@ export async function testRouletteProbation({db,fixture,qualify,api,post,address
     fixture(uid);qualify(uid,252)
     for(const gid of [1,8]) run('INSERT INTO chat_members(group_id,user_id,joined_at) VALUES(?,?,?)',gid,uid,now()-30*86400)
   }
+  const levels=(await get(base,alice)).ai_levels
+  assert.deepEqual(levels.map(p=>p.name),['地狱守门人','不死者','摆渡人','死亡执政官','苍白皇帝','死神'])
+  await send(base+'/tables',alice,{id:nonce(),mode:'pc',accept_risk:true,ai_level:'god'},400)
+  await send(base+'/tables',alice,{id:nonce(),mode:'pvp',accept_risk:true,ai_level:'death'},400)
+  for(const level of levels) {
+    const id=nonce()
+    await send(base+'/tables',alice,{id,mode:'pc',accept_risk:true,ai_level:level.id})
+    const path=base+'/tables/'+id,table=await get(path,alice)
+    assert.equal(table.names[1],level.name)
+    assert.equal(table.board.aiLevel,level.id)
+    assert.deepEqual(table.board.baseHp,[3,level.hp])
+    assert.equal(table.board.shield[1],0)
+    assert.ok(table.board.shield[0]<=level.shield)
+    await send(base+'/tables',alice,{id,mode:'pc',accept_risk:true,ai_level:level.id})
+    await send(base+'/tables',alice,{id,mode:'pc',accept_risk:true,ai_level:level.id==='death'?'keeper':'death'},409)
+    if(table.status==='playing') await move(path,alice,'resign')
+    run('DELETE FROM abyss_roulette_probation WHERE user_id=?',alice)
+  }
+  unprotect(alice)
+  run('UPDATE chat_exile_mutes SET until_at=unixepoch() WHERE user_id=?',alice)
   const lost=await duel(8,bob,alice),cause=lost.split('/').at(-1)
   let p=pending(alice)
   assert.deepEqual([p.penalty_seconds,p.attempts,p.deadline-one('SELECT finished_at FROM abyss_roulette_matches WHERE id=?',cause).finished_at],[600,0,180])
