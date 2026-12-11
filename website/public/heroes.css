@@ -180,6 +180,27 @@
     repeating-linear-gradient(124deg,#794169 0 9%,#f6d89b 10% 17%,#b57b9d 19% 28%);
   border-bottom:2px solid #fff1c6;
 }
+
+.hh-plate[data-story-set=leaf-sub]>.dp-motion{z-index:3}
+.hh-plate[data-story-set=leaf-sub][data-edition=n]{background:#7b6845}
+.hh-plate[data-story-set=leaf-sub][data-edition=r]{background:linear-gradient(125deg,#254a48,#9baf8d,#263c47)}
+.hh-plate[data-story-set=leaf-sub][data-edition=sr]{background:repeating-linear-gradient(116deg,#72553a 0 14%,#b9a873 17% 19%,#596e58 24% 28%)}
+.hh-plate[data-story-set=leaf-sub][data-edition=ssr]{background:linear-gradient(135deg,#453b29,#d1a36e 29%,#694c36 42%,#7eafa1 60%,#48372c 80%)}
+.hh-plate[data-story-set=leaf-sub][data-edition=ur]{background:conic-gradient(from 15deg,#547d75,#d5b867,#c780a9,#64acba,#a4d3ae,#547d75)}
+.hh-plate[data-story-set=leaf-sub][data-edition=special]{
+  --crown-height:clamp(17px,7.4cqi,53px);
+  border-radius:17% 17% 7% 7% / 9% 9% 3% 3%;
+  background:repeating-conic-gradient(from 20deg,#554116,#dcba6d 10%,#fff0ad 13%,#355c53 24%,#554116 30%);
+  box-shadow:0 0 0 2px #e7bf70,0 0 0 4px #344c41,0 6px 19px #3025098c;
+}
+.hh-mini[data-story-set=leaf-sub][data-edition=special]{--crown-height:17px}
+.hh-plate[data-story-set=leaf-sub] .dr-sacred-crown{
+  width:auto;aspect-ratio:2.8/1;
+  clip-path:polygon(0 64%,4% 41%,15% 19%,31% 5%,43% 3%,50% 19%,57% 3%,69% 5%,85% 19%,96% 41%,100% 64%,72% 87%,51% 100%,49% 100%,28% 87%);
+  background:repeating-conic-gradient(from -79deg at 50% 100%,#85642d 0 1.8deg,#f6d478 2deg 11deg,#e7ba5b 12deg 15deg);
+  border-bottom:2px solid #ffed9c;
+}
+
 .hh-mini .dr-art-light *,.hh-mini .dr-edition-frame *,.hh-mini .dr-edition-frame::before,.hh-mini .dr-edition-frame::after{animation:none!important}
 .hh-caption{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:7px 1px 0;color:#e7dac0;line-height:1.45}
 .hh-caption strong{color:#fff2d9;font-family:var(--hh-display);font-size:clamp(15px,1.55vw,20px);font-weight:650;overflow-wrap:anywhere}.hh-caption .hh-tier{font-size:11px}

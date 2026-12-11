@@ -553,3 +553,15 @@
 @media (prefers-reduced-motion: reduce) {
   .dp-motif[class*="dp-velvet-"] {animation:none;opacity:.38}
 }
+
+/* These small edge effects leave the cat, paws and leaf boat visible. */
+.dp-sub-stem{inset:auto 54% 4% 9%;height:1px;background:linear-gradient(90deg,transparent,#f1c282,transparent);animation:dp-sub-glint 9s ease-in-out infinite}
+.dp-sub-wake{inset:auto 5% 6% auto;width:25%;height:4%;border-bottom:1px solid #a8d7c8;border-radius:50%;animation:dp-sub-glint 7s ease-in-out infinite -1s}
+.dp-sub-thread{inset:64% 3% 9% auto;width:2px;border-inline-start:1px dashed #e19b7d;animation:dp-sub-glint 8s ease-in-out infinite -2s}
+.dp-sub-lock{inset:auto auto 3% 5%;width:8%;height:5%;border:1px solid #efc280;border-radius:2px;animation:dp-sub-glint 8s ease-in-out infinite -3s}
+.dp-sub-prism{inset:auto 4% 2% 13%;height:1.2%;background:linear-gradient(90deg,transparent,#90f6d1,#d49ee0,#fbda92,transparent);animation:dp-sub-glint 7s ease-in-out infinite -4s}
+.dp-sub-fan{inset:1% 10% auto;height:9%;border-block-start:3px double #ffe29a;border-radius:50% 50% 0 0;animation:dp-sub-glint 7s ease-in-out infinite -5s}
+@keyframes dp-sub-glint{0%,100%{opacity:.25}38%{opacity:.72}69%{opacity:.4}}
+@media (prefers-reduced-motion: reduce){
+  .dp-motif[class*="dp-sub-"]{animation:none;opacity:.42}
+}
