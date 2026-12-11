@@ -132,7 +132,7 @@ roulette.get(base,async c=>{
     rouletteProbation(r.db,r.user.id),
   ])
   return c.json({enabled:r.hell||!!enabled,manager:r.manager&&!r.hell,eligible:!!r.entry,hell:r.hell,origin:r.entry?.origin??null,
-    abyss:hellEntry?r.abyssId:null,mine,reward:pass,probation,ai_levels:AI_LEVELS.map(({id,name,help})=>({id,name,help})),tables:live.results.map(m=>summary(m,r.user.id)),
+    abyss:hellEntry?r.abyssId:null,mine,reward:pass,probation,ai_levels:AI_LEVELS.map(({id,name,help,hp,shield})=>({id,name,help,hp,shield})),tables:live.results.map(m=>summary(m,r.user.id)),
     results:recent.results.map(m=>summary(m,r.user.id))})
 })
 
@@ -196,7 +196,7 @@ roulette.post(base+'/tables',async c=>{
   if (!r.hell && b.accept_risk!==true) return fail(400,'入桌前请确认败者的原群放逐惩罚')
   await requireRetryConsent(r,b.accept_retry,()=>r.db.prepare(`SELECT 1 FROM abyss_roulette_matches
     WHERE id=? AND group_id=? AND host=? AND mode=? AND day=${daySQL}`).bind(id,r.gid,r.user.id,b.mode).first())
-  const board=b.mode==='pc'?startBoard():null
+  const board=b.mode==='pc'?startBoard(undefined,level):null
   if (board) {board.aiLevel=level;finishComputerTurn(board)}
   const origin=await duelOrigin(c,r,b.origin),name=await publicChatName(r.db,origin??r.gid,r.user)
   const insert=r.db.prepare(`INSERT OR IGNORE INTO abyss_roulette_matches
@@ -234,7 +234,7 @@ roulette.get(base+'/tables/:id',async c=>{
     rouletteProbation(r.db,r.user.id),
   ])
   return c.json({...summary(m,r.user.id),nicknames:[nicknames.get(m.host)??null,m.guest===null?null:nicknames.get(m.guest)??null],version:m.version,board:m.board?boardView(JSON.parse(m.board) as Board,s):null,
-    ai_levels:AI_LEVELS.map(({id,name,help})=>({id,name,help})),messages:messages.results,emotes,canChat:m.status==='playing' && !!r.entry,reward:pass,probation,
+    ai_levels:AI_LEVELS.map(({id,name,help,hp,shield})=>({id,name,help,hp,shield})),messages:messages.results,emotes,canChat:m.status==='playing' && !!r.entry,reward:pass,probation,
     hell:r.hell,origin:r.entry?.origin??null,abyss_id:hellEntry?r.abyssId:null})
 })
 

@@ -39,7 +39,8 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
   chat.append(h('h3',null,'观战席'),messages,composer)
   const controls=h('fieldset',{class:'roulette-controls'},navigation,content,chat)
   const rules=h('details',{class:'roulette-rules'},h('summary',null,'玩法与道具'),
-    h('p',null,'第一轮双方各有 3 点生命，三枚咒印、三枚空印。弹舱用完后开启新一轮，在各自剩余血量上回复 1 点，血量上限也增加 1 点，不会自动回满。例如第一轮剩 1 血，第二轮为 2/4 血。后续每轮增加三枚咒印和一枚空印：第二轮六实四空，第三轮九实五空，之后依次递增。印记顺序随机。咒印扣目标 1 点生命；选自己遇到空印能继续行动。'),
+    h('p',null,'第一轮玩家有 3 点生命，AI 血量与玩家初始护盾按所选难度计算；真人对局双方均为 3 点。三枚咒印、三枚空印。弹舱用完后开启新一轮，在各自剩余血量上回复 1 点，血量上限也增加 1 点，不会自动回满。例如第一轮剩 1 血，第二轮为 2/4 血。后续每轮增加三枚咒印和一枚空印：第二轮六实四空，第三轮九实五空，之后依次递增。印记顺序随机。咒印扣目标 1 点生命；选自己遇到空印能继续行动。'),
+    h('p',null,'初始护盾只在开局发放，每点抵挡一点对手造成的伤害，双倍伤害可消耗两点。自射与典当扣血不受保护；换轮不补盾。'),
     h('p',null,'同一回合使用道具不限次数，开局发三张，换盘补两张，最多持有四张。封印与契约仍按各自规则限制行动。每人只能暗置一张陷阱，有效期为对手的两个回合。'),
     h('dl',null,Object.values(cards).map(([name,help])=>h('div',null,h('dt',null,name),h('dd',null,help)))),
     h('p',null,'封印生效后、第一次出手前，可以交出两张窥镜抵消自己的连击义务。'),
@@ -193,10 +194,11 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
   }
   function aiPicker() {
     if(!aiLevels.length) return null
-    const help=note(aiLevels.find(p=>p.id===aiLevel)?.help||'')
+    const describe=p=>p?p.help+' 玩家 3 血 / AI '+p.hp+' 血，玩家初始护盾 '+p.shield+' 点。':''
+    const help=note(describe(aiLevels.find(p=>p.id===aiLevel)))
     const select=h('select',{class:'input','aria-label':'AI 难度',onchange:()=>{
       aiLevel=select.value
-      help.textContent=aiLevels.find(p=>p.id===aiLevel)?.help||''
+      help.textContent=describe(aiLevels.find(p=>p.id===aiLevel))
       for(const el of host.querySelectorAll('[data-ai-challenge]')) el.textContent='挑战'+(aiLevels.find(p=>p.id===aiLevel)?.name||'地狱守门人')
     }},aiLevels.map(p=>h('option',{value:p.id},p.name)))
     select.value=aiLevel
@@ -258,8 +260,9 @@ export function mountRoulette(host,{h,api,onRemoval,groupId,tableId,groups,onLea
     } else if(status==='closed') nodes.push(note('这张桌已关闭，本局不计战绩。'))
     else if(b) {
       nodes.push(h('div',{class:'roulette-fighters'},names.map((name,i)=>h('div',{class:'roulette-fighter'+(status==='playing'&&b.turn===i?' current':'')},
-        h('strong',null,rouletteNickname(h('span',null,name),{roulette_nickname:data.nicknames?.[i]}),seat===i?'（我）':''),h('span',null,'生命 '+b.hp[i]+' / '+(b.maxHp??3)+' · 手牌 '+b.handSizes[i]),
+        h('strong',null,rouletteNickname(h('span',null,name),{roulette_nickname:data.nicknames?.[i]}),seat===i?'（我）':''),h('span',null,'生命 '+b.hp[i]+' / '+(b.maxHps?.[i]??b.maxHp??3)+' · 手牌 '+b.handSizes[i]),
         b.traps[i]&&h('small',null,(b.traps[i].card?cards[b.traps[i].card][0]:'暗置陷阱')+' · 剩余 '+b.traps[i].turns+' 回合'),
+        b.shield?.[i]>0&&h('small',null,'初始护盾 '+b.shield[i]+' 点'),
         b.doubleDamage?.[i]&&h('small',null,'狂咒蓄力 · 下一发双倍伤害'),
         b.skipTurns?.[i]>0&&h('small',null,'狂咒反噬 · 待跳过 '+b.skipTurns[i]+' 回合'),
         b.bets?.[i]!=null&&h('small',null,'公开押注 · 下一枪'+(b.bets[i]?'实弹':'空弹')),
