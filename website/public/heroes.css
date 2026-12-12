@@ -201,6 +201,44 @@
   border-bottom:2px solid #ffed9c;
 }
 
+/* Indigo joinery, brass fittings and the crescent painted on the lintel. */
+.hh-plate[data-story-set=dusk-pigments] > .dp-motion { z-index: 3; }
+.hh-plate[data-story-set=dusk-pigments][data-edition=n] { background: #90654e; }
+.hh-plate[data-story-set=dusk-pigments][data-edition=r] {
+  background: linear-gradient(120deg, #764640, #f5ab72 36%, #53373a 37%, #372737);
+}
+.hh-plate[data-story-set=dusk-pigments][data-edition=sr] {
+  background: repeating-linear-gradient(145deg, #542e40 0 7px, #da8456 8px 11px, #e6bc89 12px 14px, #67527d 15px 19px);
+}
+.hh-plate[data-story-set=dusk-pigments][data-edition=ssr] {
+  background: linear-gradient(118deg, #422438, #ffc678 32%, #805127 40%, #362a4a 51%, #e3bb78 88%);
+}
+.hh-plate[data-story-set=dusk-pigments][data-edition=ur] {
+  background: conic-gradient(from 30deg, #7575ab, #f5b0ac, #f4cf8e, #84c7da, #b08bcd, #7575ab);
+}
+.hh-plate[data-story-set=dusk-pigments][data-edition=special] {
+  --crown-height: clamp(22px, 6.5cqi, 44px);
+  border-radius: 28% 28% 7px 7px / 7% 7% 7px 7px;
+  background: radial-gradient(ellipse 47% 13% at 50% 0, #522943 4%, #281f43 50%, transparent 53%),
+    repeating-linear-gradient(124deg, #443452 0 9px, #9e5f43 10px, #f1c782 11px, #432e45 13px 23px);
+  box-shadow: 0 0 0 2px #ffda92, 0 0 0 4px #4b2d46, 0 0 0 5px #b38353, 0 6px 22px #dc786545;
+}
+.hh-plate.hh-mini[data-story-set=dusk-pigments][data-edition=special] { --crown-height: 19px; }
+.hh-plate[data-story-set=dusk-pigments] .dr-sacred-crown {
+  aspect-ratio: 3.6 / 1;
+  background:
+    radial-gradient(circle at 53% 38%, #342144 0 16%, transparent 17%),
+    radial-gradient(circle at 50% 51%, #fff1b3 0 19%, #ed885a 20% 21%, transparent 22%),
+    radial-gradient(ellipse at 50% 100%, #261e49 0 44%, #ffcf78 45% 47%, transparent 48%),
+    conic-gradient(from 180deg at 50% 100%, #ffd89f, #b76f4a, #ffda93, #74406c, #f9b059);
+  clip-path: polygon(0 87%, 9% 48%, 20% 64%, 27% 27%, 34% 51%, 40% 13%, 50% 0,
+    60% 13%, 66% 51%, 73% 27%, 80% 64%, 91% 48%, 100% 87%, 78% 98%, 22% 98%);
+}
+.hh-plate[data-story-set=dusk-pigments] .dr-sacred-seal {
+  background: radial-gradient(circle at 50%, #fff2b6 0 11%, #ce7852 12% 17%, #342246 18% 23%, transparent 24%),
+    linear-gradient(94deg, #72495a, #fee1a0 35%, #e39a67 60%, #654560);
+  clip-path: polygon(0 9%, 35% 14%, 50% 0, 65% 14%, 100% 9%, 92% 40%, 62% 65%, 50% 100%, 38% 65%, 8% 40%);
+}
 .hh-mini .dr-art-light *,.hh-mini .dr-edition-frame *,.hh-mini .dr-edition-frame::before,.hh-mini .dr-edition-frame::after{animation:none!important}
 .hh-caption{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:7px 1px 0;color:#e7dac0;line-height:1.45}
 .hh-caption strong{color:#fff2d9;font-family:var(--hh-display);font-size:clamp(15px,1.55vw,20px);font-weight:650;overflow-wrap:anywhere}.hh-caption .hh-tier{font-size:11px}

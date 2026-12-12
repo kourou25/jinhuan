@@ -42,6 +42,7 @@ const scenes = {
   drops: ['footlight', 'chime', 'drop', 'curtain', 'stageglass', 'canopy'],
   'frog-tailor': ['tailor-spark', 'tailor-rain', 'tailor-stitch', 'tailor-gauge', 'tailor-seam', 'tailor-lamps'],
   'rivet-workshop': ['bench-led', 'bench-washer', 'bench-chalk', 'bench-lamp', 'bench-focus', 'bench-shutter'],
+  'dusk-pigments': ['dusk-glass', 'dusk-eave', 'dusk-fan', 'dusk-fold', 'dusk-spectrum', 'dusk-moon'],
   'leaf-sub': ['sub-stem', 'sub-wake', 'sub-thread', 'sub-lock', 'sub-prism', 'sub-fan'],
   'violet-atelier': ['velvet-thread', 'velvet-footlight', 'velvet-mirror', 'velvet-needle', 'velvet-refraction', 'velvet-arch'],
 }

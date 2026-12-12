@@ -565,3 +565,57 @@
 @media (prefers-reduced-motion: reduce){
   .dp-motif[class*="dp-sub-"]{animation:none;opacity:.42}
 }
+
+/* Keep the six marks on the edges. The light on real objects follows the print plane. */
+.dp-dusk-glass {
+  left: 4%; bottom: 6%; width: 5%; height: 2.4%;
+  border: 1px solid #ffdd9b; border-radius: 50%;
+  box-shadow: 0 2px 5px #ffab6480;
+}
+.dp-dusk-eave {
+  top: 9%; right: 3%; width: 1.4%; height: 22%;
+  background: linear-gradient(transparent, #ffb66a 42%, #f87f69 48%, transparent 51%);
+}
+.dp-dusk-fan {
+  right: 4%; bottom: 3%; width: 11%; height: 6%;
+  background: conic-gradient(from -50deg at 50% 100%, #bd674c 18deg, #f59776 18deg 38deg,
+    #e5a949 38deg 58deg, #ffebc9 58deg 78deg, #d2aae2 78deg 100deg, transparent 100deg);
+  clip-path: polygon(0 27%, 48% 0, 100% 27%, 52% 100%, 48% 100%);
+  transform-origin: bottom;
+}
+.dp-dusk-fold {
+  top: 2%; left: 4%; width: 23%; height: 1%;
+  background: repeating-linear-gradient(110deg, #feecc0 0 1px, transparent 1px 6px);
+}
+.dp-dusk-spectrum {
+  bottom: 2%; left: 17%; width: 66%; height: 1.3%;
+  background: linear-gradient(100deg, transparent 10%, #7ef9ef, #be8bd8, #fac578, transparent 85%);
+  background-size: 200% 100%;
+}
+.dp-dusk-moon {
+  top: 1%; left: 36%; width: 28%; height: 4%;
+  border-top: 2px solid #ffde8c; border-radius: 50%;
+  filter: drop-shadow(0 0 3px #ed9157);
+}
+.dp-motion > .dp-motif[class*="dp-dusk-"] { opacity: .56; animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .dp-motion > .dp-motif.dp-dusk-glass { animation: dp-dusk-reflect 4s ease-in-out 3; }
+  .dp-motion > .dp-motif.dp-dusk-eave { animation: dp-dusk-shadow 6s ease-in-out 2; }
+  .dp-motion > .dp-motif.dp-dusk-fan { animation: dp-swing 4s ease-in-out 3 alternate; }
+  .dp-motion > .dp-motif.dp-dusk-fold { animation: dp-dusk-reflect 4.2s ease-in-out .5s 3; }
+  .dp-motion > .dp-motif.dp-dusk-spectrum { animation: dr-frame-reflect 3.5s ease-in-out 3 alternate; }
+  .dp-motion > .dp-motif.dp-dusk-moon { animation: dp-dusk-arc 4.6s ease-in-out 3; }
+}
+@keyframes dp-dusk-reflect {
+  0%, 100% { opacity: .4; }
+  42% { opacity: 1; filter: drop-shadow(0 0 4px #ffc48d); }
+}
+@keyframes dp-dusk-shadow {
+  0%, 100% { transform: translateY(-12%); }
+  62% { transform: translateY(16%); }
+}
+@keyframes dp-dusk-arc {
+  0%, 100% { clip-path: inset(0); opacity: .56; }
+  24% { clip-path: inset(0 100% 0 0); opacity: .25; }
+  76% { clip-path: inset(0); opacity: 1; }
+}
