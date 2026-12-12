@@ -10,10 +10,227 @@ function random(seed) {
 }
 function fixture(hostHand, guestHand) {
   const b = startBoard(random(10))
+  delete b.series
   Object.assign(b, {turn:0, hands:[hostHand, guestHand], deck:[true,false,true,false,true,false]})
+  b.hp=[3,3]
   return b
 }
 function act(b,s,m) { assert.ok(play(b,s,m,random(29)), 'expected legal action ' + m) }
+
+// A fixed life cap applies to both sides across all phases and all three duels.
+{
+  const rolls=[.31,.95]
+  const b=startBoard(()=>rolls.shift()??.33,'death')
+  assert.deepEqual(b.hp,[5,5])
+  assert.deepEqual(b.shield,[3,0])
+  assert.deepEqual(b.series.wins,[0,0])
+  assert.ok(b.hands.every(hand=>hand.length===5))
+  assert.deepEqual(boardView(b,null).visibleHands,b.hands)
+  const supply=new Set(['lens','probe','serum','heal','cuffs','barrel','steal','invert'])
+  assert.ok(b.hands.flat().every(item=>supply.has(item)))
+  b.hp=[2,3];b.hands=[['lens'],['steal','serum']];b.deck=[false]
+  act(b,0,'self')
+  assert.deepEqual(b.hp,[2,3])
+  assert.deepEqual(boardView(b,0).maxHps,[5,5])
+  assert.equal(b.round,2)
+  assert.equal(b.series.duel,1)
+  assert.deepEqual(b.hands.map(hand=>hand.length),[5,5])
+  assert.equal(b.hands[0][0],'lens')
+  assert.equal(b.hands[1][0],'steal')
+  assert.ok(b.deck.length>=3&&b.deck.length<=8)
+  assert.ok(b.deck.includes(true)&&b.deck.includes(false))
+
+  b.hp=[2,1];b.deck=[true];b.doubleDamage=[true,true];b.invertNext=false
+  b.scene=[]
+  act(b,0,'opponent')
+  assert.equal(b.winner,null,'a lethal first duel must not settle a match')
+  assert.deepEqual(b.series.wins,[1,0])
+  assert.deepEqual(b.scene.map(e=>e.kind),['live','duel-won','round'])
+  assert.deepEqual(b.scene[1].hp,[2,0])
+  assert.equal(b.series.duel,2)
+  assert.equal(b.round,1)
+  assert.equal(b.turn,1)
+  assert.deepEqual(b.hp,[5,5]);assert.deepEqual(b.doubleDamage,[false,false])
+  assert.deepEqual(b.shield,[3,0]);assert.deepEqual(b.hands.map(hand=>hand.length),[5,5])
+  b.hp=[1,5];b.shield=[0,0];b.deck=[true]
+  act(b,1,'opponent')
+  assert.deepEqual(b.series.wins,[1,1])
+  assert.equal(b.series.duel,3)
+  assert.equal(b.turn,0)
+  b.hp=[5,1];b.deck=[true]
+  act(b,0,'opponent')
+  assert.deepEqual(b.series.wins,[2,1])
+  assert.equal(b.winner,0)
+  assert.deepEqual(b.hp,[5,0],'a decided match must not refill the lethal last shell')
+}
+
+{
+  const allowedLiveCounts=[[1,2],[1,2,3],[2,3],[2,3,4],[2,3,4,5],[3,4,5]]
+  for(const [index,counts] of allowedLiveCounts.entries()) {
+    const total=3+index
+    for(const [split,live] of counts.entries()) {
+      const rolls=[(index+.5)/6,(split+.5)/counts.length]
+      const opening=[0,0,...rolls]
+      const b=startBoard(()=>opening.shift()??0)
+      assert.deepEqual([boardView(b,null).live,boardView(b,null).blanks],[live,total-live])
+      const openingDeck=[...b.deck]
+      b.deck=[false]
+      b.scene=[]
+      assert.ok(play(b,0,'self',()=>rolls.shift()??.99))
+      assert.equal(b.round,2)
+      assert.deepEqual([b.scene.at(-1).live,b.scene.at(-1).blanks],[live,total-live])
+      assert.notDeepEqual(b.deck,openingDeck,'refill shuffles the same composition into a different order')
+    }
+  }
+}
+
+{
+  const b=startBoard(()=>.34)
+  assert.deepEqual(b.hp,[4,4])
+  b.turn=0;b.hp=[3,4];b.deck=[false,true,false];b.hands=[['probe','serum','cuffs','barrel'],['invert']]
+  assert.ok(play(b,0,'probe',()=>0))
+  assert.deepEqual(boardView(b,0).hint,{index:1,live:true})
+  assert.equal(boardView(b,1).hint,null)
+  assert.equal(boardView(b,null).hint,null)
+  act(b,0,'serum');assert.equal(b.hp[0],4)
+  act(b,0,'cuffs');assert.deepEqual(b.skipTurns,[0,1])
+  act(b,0,'barrel');act(b,0,'opponent')
+  assert.equal(b.hp[1],4,'blank consumes the extra barrel without damage')
+  assert.deepEqual(b.doubleDamage,[false,false])
+  assert.equal(b.turn,0,'cuffed opponent skips one action');assert.deepEqual(b.skipTurns,[0,0])
+  assert.ok(!moves({...b,deck:[true],hands:[['probe'],[]]},0).includes('probe'))
+  b.hands[0]=['barrel'];act(b,0,'barrel');act(b,0,'opponent')
+  assert.equal(b.hp[1],2)
+  assert.equal(b.turn,1)
+}
+
+for(const [roll,delta] of [[0,-1],[.59999,-1],[.6,1],[.89999,1],[.9,2],[.99999,2]]) {
+  const b=startBoard(()=>.89)
+  b.turn=0;b.hp[0]=2;b.hands[0]=['heal']
+  assert.ok(play(b,0,'heal',()=>roll))
+  assert.equal(b.hp[0],2+delta)
+}
+
+{
+  const b=startBoard(()=>.1)
+  Object.assign(b,{scene:[],deck:[false,true,false,false],hands:[['probe','invert','probe'],[]]})
+  assert.ok(play(b,0,'probe',()=>0))
+  const phone={index:1,live:true}
+  assert.deepEqual(boardView(b,0).phoneReadout,phone)
+  for(const seat of [1,null]) assert.equal(boardView(b,seat).phoneReadout,null)
+  assert.ok(!('phoneReadout' in b.scene[0]))
+  act(b,0,'self')
+  assert.deepEqual(boardView(b,0).phoneReadout,phone)
+  assert.deepEqual(boardView(b,0).hint,{index:0,live:true})
+  act(b,0,'invert');act(b,0,'self')
+  assert.deepEqual(boardView(b,0).phoneReadout,phone)
+  assert.equal(boardView(b,0).hint,null)
+  assert.deepEqual(boardView(b,null).firedShells,[{live:false},{live:false,inverted:true}])
+  assert.deepEqual(b.scene.at(-1).firedShells,boardView(b,null).firedShells)
+  assert.ok(play(b,0,'probe',()=>0))
+  assert.deepEqual(boardView(b,0).phoneReadout,{index:3,live:false})
+  act(b,0,'self');act(b,0,'self')
+  assert.equal(boardView(b,0).phoneReadout,null)
+  assert.deepEqual(boardView(b,null).firedShells,[])
+}
+
+// Live replays provide a public visual cue for each item without exposing a hidden trap, hand, or reading.
+for(const [move,effect,mark] of [
+  ['lens','lens'],['probe','probe'],['pass','pass'],['seal','seal'],['eject','eject','live'],['heal','heal'],['double','double'],
+  ['swap','swap'],['invert','invert'],['steal','steal'],['pawn','pawn'],['break','break'],['betBlank','bet','blank'],
+]) {
+  const b=fixture([effect],['lens'])
+  b.scene=[]
+  b.hp[0]=2
+  if(effect==='break') b.traps[1]={card:'ward',turns:2,preset:null}
+  act(b,0,move)
+  const cue=b.scene[0].log.find(entry=>entry.effect===effect)
+  assert.ok(cue)
+  assert.equal(cue.mark,mark)
+}
+
+{
+  const b=fixture(['probe','swap','eject'],[])
+  b.scene=[]
+  b.deck=[false,true,false,true]
+  assert.ok(play(b,0,'probe',()=>.3))
+  assert.deepEqual(boardView(b,0).hint,{index:1,live:true})
+  for(const seat of [1,null]) assert.equal(boardView(b,seat).hint,null)
+  assert.deepEqual(b.scene.at(-1).log.map(entry=>[entry.effect,entry.mark]),[['probe',undefined]])
+  act(b,0,'swap')
+  assert.deepEqual(boardView(b,0).hint,{index:0,live:true})
+  act(b,0,'eject')
+  assert.equal(boardView(b,0).hint,null)
+  b.hands[0]=['probe']
+  assert.ok(play(b,0,'probe',()=>.9))
+  assert.deepEqual(boardView(b,0).hint,{index:2,live:true})
+  act(b,0,'self')
+  assert.deepEqual(boardView(b,0).hint,{index:1,live:true})
+}
+
+for(const raw of [false,true]) {
+  const b=fixture(['invert','invert'],[])
+  b.scene=[]
+  b.deck=[raw,raw]
+  act(b,0,'invert')
+  assert.deepEqual(b.deck,[raw,raw])
+  assert.equal(boardView(b,null).invertNext,true)
+  assert.ok(!moves(b,0).includes('invert'))
+  act(b,0,raw?'self':'opponent')
+  assert.equal(b.scene.at(-1).kind,raw?'blank':'live')
+  assert.deepEqual(b.deck,[raw])
+  assert.equal(b.hp[1],raw?3:2)
+  assert.equal(b.hp[0],3)
+  assert.equal(b.turn,raw?0:1)
+  assert.equal(boardView(b,null).invertNext,false)
+}
+
+{
+  const b=fixture(['invert','eject'],[])
+  b.deck=[true,false,false]
+  act(b,0,'invert')
+  act(b,0,'eject')
+  assert.equal(boardView(b,null).live,0)
+  assert.equal(boardView(b,null).invertNext,true)
+  assert.equal(heuristicMove(boardView(b,0),random(22)),'opponent')
+  act(b,0,'opponent')
+  assert.deepEqual(b.deck,[false])
+  assert.equal(b.hp[1],2)
+}
+
+for(const [roll,delta] of [[0,1],[.77999,1],[.78,2],[.97999,2],[.98,3],[.98999,3],[.99,-1],[.99999,-1]]) {
+  const b=fixture(['heal'],[])
+  b.scene=[]
+  b.round=4
+  b.hp[0]=2
+  assert.ok(play(b,0,'heal',()=>roll))
+  assert.equal(b.hp[0],2+delta)
+  assert.equal(b.scene.at(-1).log.at(-1).delta,delta)
+}
+
+{
+  const b=fixture(['heal','heal'],[])
+  b.hp[0]=2
+  assert.ok(play(b,0,'heal',()=>.98))
+  assert.equal(b.hp[0],3)
+  assert.ok(!moves(b,0).includes('heal'))
+  b.hp[0]=1
+  assert.ok(play(b,0,'heal',()=>.99))
+  assert.equal(b.hp[0],0)
+  assert.equal(b.winner,1)
+}
+for(const [trap,action] of [['ward','seal'],['cancel','lens'],['mirage','lens'],['puppet','opponent'],['debt','seal']]) {
+  const b=fixture([trap],action==='opponent'?[]:[action])
+  b.scene=[]
+  act(b,0,trap==='mirage'?'mirageBlank':trap)
+  assert.deepEqual(b.scene[0].log.map(entry=>[entry.effect,entry.mark]),[['trap-set',undefined]])
+  b.turn=1
+  act(b,1,action)
+  const trigger=b.scene[1].log.find(entry=>entry.effect===trap)
+  assert.ok(trigger)
+  assert.equal(trigger.mark,undefined)
+  if(trap==='cancel') assert.ok(!b.scene[1].log.some(entry=>entry.effect==='lens'))
+}
 
 for (const fake of [true,false]) {
   const b = fixture(['mirage'], ['lens'])
@@ -32,7 +249,7 @@ for (const fake of [true,false]) {
   assert.equal(boardView(b,1).distorted,true)
   assert.equal(boardView(b,0).next,null)
   assert.equal(boardView(b,null).next,null)
-  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：假镜')))
+  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：伪造读数陷阱')))
   act(b,1,'opponent')
   assert.equal(boardView(b,1).next,null)
   assert.equal(b.hp[0],fake?3:2)
@@ -127,7 +344,7 @@ for(const target of ['self','opponent']) {
   assert.deepEqual(b.doubleDamage,[false,false])
   assert.deepEqual(b.skipTurns,[0,0],'cancelled boost has no benefit or penalty')
   act(b,0,'lens')
-  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：断咒')))
+  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：抵消道具陷阱')))
 }
 for(const redeem of [false,true]) {
   const b=fixture(['double','seal','lens','lens'],['pass'])
@@ -224,7 +441,7 @@ for(const redeem of [false,true]) {
   assert.deepEqual(b.deck.slice(0,2),[false,true])
   assert.deepEqual(b.reading,[null,null]);assert.deepEqual(b.distorted,[false,false])
   assert.equal(boardView(b,null).live,counts.live)
-  assert.ok(!b.log.at(-1).text.includes('空印'))
+  assert.ok(!b.log.at(-1).text.includes('空弹'))
   b.hands[0]=['swap'];b.deck=[true]
   assert.equal(play(b,0,'swap'),false)
 }
@@ -235,7 +452,7 @@ for(const boost of [false,true]) {
   act(b,0,'opponent')
   assert.equal(b.hp[1],boost?2:3)
   assert.equal(b.traps[1],null)
-  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：替身纸人')))
+  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：挡伤陷阱')))
 }
 {
   const b=fixture([],[]);b.traps[0]={card:'puppet',turns:2,preset:null}
@@ -244,7 +461,7 @@ for(const boost of [false,true]) {
 {
   const b=fixture(['steal'],['heal'])
   act(b,0,'steal');assert.deepEqual(b.hands,[['heal'],[]])
-  assert.ok(!b.log.at(-1).text.includes('血瓶'))
+  assert.ok(!b.log.at(-1).text.includes('过期的血清'))
   b.hands[0]=['steal'];assert.equal(play(b,0,'steal'),false)
 }
 {
@@ -262,7 +479,7 @@ for(const boost of [false,true]) {
 for(const trap of ['ward','mirage','puppet','debt','cancel']) {
   const b=fixture(['break'],[]);b.traps[1]={card:trap,turns:2,preset:true}
   act(b,0,'break');assert.equal(b.traps[1],null)
-  assert.ok(b.log.some(e=>e.text.includes(trap==='cancel'?'陷阱发动：断咒':'类型未公开')))
+  assert.ok(b.log.some(e=>e.text.includes(trap==='cancel'?'陷阱发动：抵消道具陷阱':'类型未公开')))
 }
 for(const guess of [true,false]) {
   const b=fixture(['bet','bet'],[])
@@ -279,7 +496,7 @@ for(const action of ['seal','steal']) {
   act(b,0,action)
   assert.equal(b.traps[1],null);assert.deepEqual(b.hands,[[],['lens','heal']])
   assert.equal(b.sealed,null);assert.equal(b.contract,action==='seal'?2:0)
-  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：血债陷阱')))
+  assert.ok(b.log.some(e=>e.text.includes('陷阱发动：反缴道具陷阱')))
 }
 {
   const b=fixture(['steal'],['lens','lens','heal','pass'])
@@ -288,7 +505,7 @@ for(const action of ['seal','steal']) {
 }
 // Asymmetric boss health and one-time player shields.
 {
- const b=startBoard(random(10),'death')
+ const b=fixture([],[]);b.aiLevel='death';b.baseHp=[3,10];b.hp=[3,10];b.shield=[3,0]
  assert.deepEqual(b.hp,[3,10]);assert.deepEqual(boardView(b,0).maxHps,[3,10]);assert.deepEqual(b.shield,[3,0])
  b.turn=1;b.deck=[true,false,true];b.hands=[[],['double']]
  act(b,1,'double');act(b,1,'opponent')
@@ -305,7 +522,7 @@ for(const action of ['seal','steal']) {
  b.turn=1;b.hp[1]=10;b.hands[1]=['heal','heal'];act(b,1,'heal');assert.equal(b.hp[1],11);assert.equal(play(b,1,'heal'),false)
 }
 {
- const b=startBoard(random(10),'death');b.turn=1;b.deck=[true,false];b.hands[1]=['double']
+ const b=fixture([],[]);b.aiLevel='death';b.baseHp=[3,10];b.hp=[3,10];b.shield=[3,0];b.turn=1;b.deck=[true,false];b.hands[1]=['double']
  b.traps[0]={card:'puppet',turns:2,preset:null}
  act(b,1,'double');act(b,1,'opponent')
  assert.equal(b.hp[0],3);assert.equal(b.shield[0],2,'paper reduces damage before shield absorption')
@@ -332,7 +549,7 @@ function benchmark(label, opponent, pairs) {
         if(s===keeper) slowest=Math.max(slowest,performance.now()-started)
         assert.ok(v.legal.includes(move))
         assert.ok(play(b,s,move,deal))
-        assert.ok(b.hp.every(x=>x>=0 && x<=b.round+2))
+        assert.ok(b.hp.every(x=>x>=0 && x<=b.series.maxHp))
       }
       if(first===keeper) firstGames++
       if(b.winner===keeper){wins++;if(first===keeper)firstWins++}

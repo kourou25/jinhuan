@@ -5,7 +5,7 @@ import { isChatAdmin, isOwner, needUser } from '../services/auth'
 import { assertCurrentAccess, assertChatHistory, needMember, needHistoryReader } from '../services/chat-access'
 import { isAnonGroup, publicChatName, exileAuthorLabel } from '../services/anon-identity'
 import { activityMessageId } from '../services/chat-polls'
-import { AI_LEVELS, aiProfile, isAiLevel, boardView, finishComputerTurn, play, startBoard } from '../services/abyss-roulette-game'
+import { AI_LEVELS, aiProfile, isAiLevel, boardView, finishComputerTurn, play, startTableBoard } from '../services/abyss-roulette-game'
 import type { AiLevel, Board, Move, Seat } from '../services/abyss-roulette-game'
 import { rouletteNicknames } from '../services/abyss-roulette-nicknames'
 import { seesAnonGroup } from '../services/identity-mask'
@@ -139,7 +139,7 @@ roulette.get(base,async c=>{
     rouletteProbation(r.db,r.user.id),
   ])
   return c.json({enabled:r.hell||!!enabled,manager:r.manager&&!r.hell,eligible:!!r.entry,hell:r.hell,origin:r.entry?.origin??null,
-    abyss:hellEntry?r.abyssId:null,mine,reward:pass,probation,ai_levels:AI_LEVELS.map(({id,name,help,hp,shield})=>({id,name,help,hp,shield})),tables:live.results.map(m=>summary(m,r.user.id)),
+    abyss:hellEntry?r.abyssId:null,mine,reward:pass,probation,ai_levels:AI_LEVELS.map(({id,name,help,shield})=>({id,name,help,shield})),tables:live.results.map(m=>summary(m,r.user.id)),
     results:recent.results.map(m=>summary(m,r.user.id))})
 })
 
@@ -203,8 +203,8 @@ roulette.post(base+'/tables',async c=>{
   if (!r.hell && b.accept_risk!==true) return fail(400,'入桌前请确认败者的原群放逐惩罚')
   await requireRetryConsent(r,b.accept_retry,()=>r.db.prepare(`SELECT 1 FROM abyss_roulette_matches
     WHERE id=? AND group_id=? AND host=? AND mode=? AND day=${daySQL}`).bind(id,r.gid,r.user.id,b.mode).first())
-  const board=b.mode==='pc'?startBoard(undefined,level):null
-  if (board) {board.aiLevel=level;finishComputerTurn(board)}
+  const board=b.mode==='pc'?startTableBoard(level):null
+  if (board) finishComputerTurn(board)
   const origin=await duelOrigin(c,r,b.origin),name=await publicChatName(r.db,origin??r.gid,r.user)
   const insert=r.db.prepare(`INSERT OR IGNORE INTO abyss_roulette_matches
     (group_id,host,id,day,mode,status,host_name,host_origin,guest_name,board,expires_at,host_retry_ack)
@@ -257,7 +257,7 @@ roulette.post(base+'/invitations',async c=>{
   if(target===r.user.id) return fail(400,'不能邀请自己')
   const pc=previous?.mode==='pc'
   const root=previous?(previous.revenge_root??previous.id):null
-  const board=pc?startBoard(undefined,level):null
+  const board=pc?startTableBoard(level):null
   if(board) finishComputerTurn(board)
   const origin=await duelOrigin(c,r,b.origin),name=await publicChatName(r.db,origin??r.gid,r.user)
   const insert=r.db.prepare(`INSERT OR IGNORE INTO abyss_roulette_matches
@@ -295,8 +295,14 @@ roulette.get(base+'/tables/:id',async c=>{
     rouletteNicknames(r.db,m.guest===null?[m.host]:[m.host,m.guest]),
     rouletteProbation(r.db,r.user.id),
   ])
-  return c.json({...summary(m,r.user.id),nicknames:[nicknames.get(m.host)??null,m.guest===null?null:nicknames.get(m.guest)??null],version:m.version,board:m.board?boardView(JSON.parse(m.board) as Board,s):null,
-    ai_levels:AI_LEVELS.map(({id,name,help,hp,shield})=>({id,name,help,hp,shield})),messages:messages.results,emotes,canChat:m.status==='playing' && !!r.entry,reward:pass,probation,
+  const board=m.board?JSON.parse(m.board) as Board:null
+  if(board) {
+    for(const log of [board.log,...(board.scene??[]).map(event=>event.log)]) {
+      for(const entry of log) entry.text=entry.text.replaceAll('咒印','实弹').replaceAll('空印','空弹')
+    }
+  }
+  return c.json({...summary(m,r.user.id),nicknames:[nicknames.get(m.host)??null,m.guest===null?null:nicknames.get(m.guest)??null],version:m.version,board:board?boardView(board,s):null,scene:board?.scene??[],
+    ai_levels:AI_LEVELS.map(({id,name,help,shield})=>({id,name,help,shield})),messages:messages.results,emotes,canChat:m.status==='playing' && !!r.entry,reward:pass,probation,
     hell:r.hell,origin:r.entry?.origin??null,abyss_id:hellEntry?r.abyssId:null})
 })
 
@@ -314,7 +320,7 @@ roulette.post(base+'/tables/:id/join',async c=>{
     AND status='waiting' AND host<>?2 AND created_at>=?7 AND (${openSQL}) AND ${eligibleSQL}
     AND (invited_user IS NULL OR (invited_user=?2 AND invite_state='pending'))
     AND id IN (SELECT id FROM abyss_roulette_live WHERE id=?3) AND NOT ${busySQL}`)
-    .bind(r.gid,r.user.id,id,await publicChatName(r.db,origin??r.gid,r.user),origin,JSON.stringify(startBoard()),r.since,accept_retry===true?1:0).run()
+    .bind(r.gid,r.user.id,id,await publicChatName(r.db,origin??r.gid,r.user),origin,JSON.stringify(startTableBoard()),r.since,accept_retry===true?1:0).run()
   if (!res.meta.changes) {
     const m=await match(r,id)
     if (m.guest!==r.user.id || m.status!=='playing') return fail(409,'座位已被占用、赌桌已关闭，或你已有一场对局')
@@ -346,7 +352,11 @@ roulette.post(base+'/tables/:id/move',async c=>{
   if (m.status!=='playing' || !m.board || m.version!==version) return fail(409,'盘面已经变化，请看最新回合')
   if (!r.entry) return fail(403,'当前无法出牌')
   const board=JSON.parse(m.board) as Board
-  if (move==='resign') board.winner=s===0?1:0
+  board.scene??=[]
+  if (move==='resign') {
+    board.winner=s===0?1:0
+    if(board.series) board.log.push({seat:s,text:'主动认输，整局结束。'})
+  }
   else if (!play(board,s,move as Move)) return fail(409,'这个回合不能执行该动作')
   if (m.mode==='pc') finishComputerTurn(board)
   const final=board.winner!==null
