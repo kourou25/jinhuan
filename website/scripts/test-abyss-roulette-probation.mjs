@@ -28,7 +28,9 @@ export async function testRouletteProbation({db,fixture,qualify,api,post,address
     const path=base+'/tables/'+id,table=await get(path,alice)
     assert.equal(table.names[1],level.name)
     assert.equal(table.board.aiLevel,level.id)
-    assert.deepEqual(table.board.baseHp,[3,level.hp])
+    const {maxHp}=table.board.series
+    assert.ok(maxHp>=3&&maxHp<=5)
+    assert.deepEqual(table.board.maxHps,[maxHp,maxHp])
     assert.equal(table.board.shield[1],0)
     assert.ok(table.board.shield[0]<=level.shield)
     await send(base+'/tables',alice,{id,mode:'pc',accept_risk:true,ai_level:level.id})
@@ -106,10 +108,10 @@ export async function testRouletteProbation({db,fixture,qualify,api,post,address
   const raw=one('SELECT * FROM abyss_roulette_matches WHERE id=?',timedId)
   assert.ok(raw.turn_deadline>=now()+59)
   const timedBoard=JSON.parse(raw.board)
-  Object.assign(timedBoard,{turn:0,hands:[['lens','swap'],[]],deck:[true,false,true,false],hp:[3,3]})
+  Object.assign(timedBoard,{turn:0,hands:[['lens','barrel'],[]],deck:[true,false,true,false],hp:[3,3]})
   run('UPDATE abyss_roulette_matches SET board=?,turn_deadline=unixepoch()+20 WHERE id=?',JSON.stringify(timedBoard),timedId)
   const original=one('SELECT turn_deadline FROM abyss_roulette_matches WHERE id=?',timedId).turn_deadline
-  await move(timed,1051,'lens');await move(timed,1051,'swap')
+  await move(timed,1051,'lens');await move(timed,1051,'barrel')
   assert.equal(one('SELECT turn_deadline FROM abyss_roulette_matches WHERE id=?',timedId).turn_deadline,original,'items cannot keep a turn alive')
   await move(timed,1051,'opponent')
   assert.ok(one('SELECT turn_deadline FROM abyss_roulette_matches WHERE id=?',timedId).turn_deadline>=now()+59)
