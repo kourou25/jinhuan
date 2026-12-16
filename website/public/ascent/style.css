@@ -464,3 +464,142 @@ details+h3{margin-top:20px}
 .last-bet{background:radial-gradient(ellipse at top,#602422,#291217);border-color:#ee7364;color:#ffcdad}
 article:has(.last-bet){background:linear-gradient(150deg,#401b1c,#141519 65%)}
 @media(prefers-reduced-motion:reduce){.role-art img{transition:none}}
+
+/* Illustrated view. The text view uses the same controls and keeps its compact cards. */
+.engraving{display:none}
+.ascent-display{border-color:#8e734e;background:#2e251f;color:#ffe0a4;white-space:nowrap}
+.ascent-display[aria-pressed=true]{border-color:#9478a8;background:#2b2236;color:#eed8f4}
+.illustrated .role-art{
+  background:radial-gradient(ellipse at 48% 44%,#574139 0,transparent 70%);
+  border:1px solid #755d46;border-radius:48% 48% 9px 9px;
+  box-shadow:inset 0 0 0 5px #201822;
+}
+.illustrated .role-art img{width:min(86%,360px);border-radius:0;box-shadow:none;filter:drop-shadow(0 11px 8px #110f17aa)}
+.illustrated .role-art img.inverted{filter:sepia(.3) drop-shadow(0 9px 8px #110f17aa);outline:none}
+.illustrated .cover::after{
+  content:"";position:absolute;inset:7px;border:1px solid #bf96604f;border-radius:14px;pointer-events:none;
+}
+.illustrated .card{
+  --frame-line:#a39473;
+  --card-face:radial-gradient(ellipse at 50% 12%,#332f29,#1a2020 77%);
+  --rank-fill:#282821;
+}
+.illustrated .tier-普通{--frame-line:#dcaa7a;--card-face:radial-gradient(ellipse at 50% 12%,#4b3831,#221d21 76%)}
+.illustrated .tier-罕见{--frame-line:#a6d6ec;--card-face:radial-gradient(ellipse at 50% 12%,#304963,#18252c 76%)}
+.illustrated :is(.tier-稀有,.tier-传说){--frame-line:#f5cc78;--card-face:radial-gradient(ellipse at 50% 20%,#62452b,#2c211c 75%)}
+.illustrated .tier-诅咒{--frame-line:#cd99d9;--card-face:radial-gradient(ellipse at 50% 15%,#563451,#241b2b 75%)}
+.illustrated .engraving{
+  display:grid;place-items:center;align-self:stretch;position:relative;width:100%;height:clamp(55px,6.5vw,94px);
+  margin:1px 0;color:var(--plate-ink);isolation:isolate;pointer-events:none;overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--frame-line) 52%,transparent);border-radius:48% 48% 5px 5px / 32% 32% 5px 5px;
+  background:repeating-linear-gradient(120deg,transparent 0 6px,#efe2a317 7px,transparent 8px 12px),
+    radial-gradient(ellipse at 52% 38%,color-mix(in srgb,var(--plate-ink) 31%,#21202b),#171a24 76%);
+}
+.illustrated .engraving::before,.illustrated .engraving::after{content:"";position:absolute;z-index:-1;pointer-events:none}
+.illustrated .engraving::before{width:63%;height:83%;border:1px dashed currentColor;border-radius:50%;opacity:.58;transform:rotate(-13deg)}
+.illustrated .engraving::after{inset:4px;border:1px solid color-mix(in srgb,var(--plate-ink) 52%,transparent);border-radius:inherit;transform:rotate(4deg) scale(.94)}
+.illustrated .engraving svg{width:98%;height:100%;overflow:visible;filter:drop-shadow(2px 3px 0 #140f1f)}
+.illustrated .engraving path{fill:color-mix(in srgb,var(--plate-ink) 18%,#302434);stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round;paint-order:stroke fill}
+.illustrated .engraving .plate-back{fill:none;opacity:.38;stroke-width:1.2}
+.illustrated .engraving .plate-etch{fill:none;opacity:.63;stroke-width:1.5}
+.illustrated :is(.tier-稀有,.tier-传说) .engraving{
+  border:2px double #e4b969;box-shadow:inset 0 0 13px #d4883740,0 0 9px #d488372e;
+}
+.illustrated .tier-稀有 .engraving::before,.illustrated .tier-传说 .engraving::before{border-style:solid;box-shadow:0 0 0 3px #f6d17e27}
+.illustrated .tier-诅咒 .engraving{border-style:dashed;background-color:#311731}
+.illustrated .card .rank{box-shadow:0 2px 6px #131018c9;letter-spacing:.12em}
+
+.illustrated-route{display:grid;grid-template-columns:minmax(232px,1.1fr) minmax(184px,1fr);gap:16px;align-items:start}
+.map-layout{grid-template-columns:minmax(0,1fr)}
+.map-layout aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;border:0;padding:14px 0 0}
+.map-layout aside section+section{margin-top:0}
+.route-choices .title{margin-top:0}
+.route-choices .choices{grid-template-columns:1fr;margin-bottom:0}
+.ink-map{
+  --ink:#432e2b;--ink-past:#7c342d;position:relative;max-height:min(570px,64vh);overflow:auto;color:var(--ink);
+  border:1px solid #ae8253;border-radius:9px 5px 10px 4px;background:#c5a16e;scrollbar-color:#99734c #ddbb8a;
+  box-shadow:0 9px 25px #0005,inset 0 0 18px #8e62366b;
+}
+.ink-page{
+  position:relative;padding:10px 13px 12px;
+  background:repeating-linear-gradient(176deg,#ac7a4e14 0 1px,transparent 1px 17px),
+    radial-gradient(ellipse at 13% 8%,#6e321b44,transparent 42%),
+    radial-gradient(ellipse at 100% 82%,#8f583a66,transparent 50%),
+    repeating-radial-gradient(ellipse at 8% 37%,transparent 0 27px,#805a3845 28px 29px,transparent 31px 38px),#e3c89c;
+}
+.ink-page::before{content:"";position:absolute;inset:6px 5px;border:1px solid #86583186;border-radius:5px 3px 6px 3px;pointer-events:none}
+.ink-heading{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:4px 4px 7px;border-bottom:2px solid #9d6a4f;font-family:"Songti SC",SimSun,serif}
+.ink-heading b{font-size:18px}.ink-heading span{font-size:11px;white-space:nowrap}
+.ink-row{height:61px;position:relative;isolation:isolate}
+.ink-floor{position:absolute;left:2px;top:16px;font:700 11px Georgia,serif;color:#6c4a39}
+.ink-route{position:absolute;inset:0;width:100%;height:100%;color:#624530;pointer-events:none;overflow:visible}
+.ink-route path{fill:none;stroke:currentColor;stroke-width:1.5;stroke-dasharray:2.5 4;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.ink-row.past .ink-route{color:var(--ink-past);opacity:.7}
+.ink-row.past .ink-route path{stroke-dasharray:none}
+.ink-row.current .ink-route{color:#9e4832}
+.ink-row.future .ink-route{opacity:.57}
+.ink-node{
+  position:absolute;top:7px;left:var(--x);width:44px;height:44px;margin-left:-22px;display:grid;place-items:center;
+  color:inherit;border:1px solid transparent;border-radius:48% 52% 49% 51%;padding:5px;background:#e2c49a;
+}
+.ink-node svg,.ink-legend svg{width:100%;height:100%;stroke:currentColor;stroke-width:2.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.ink-row.current .ink-node{color:#8e2f28;border:2px solid #a54e39;background:#f3d6a9;box-shadow:0 0 0 2px #9e503344}
+.ink-row.current .ink-node:hover,.ink-row.current .ink-node:focus-visible{background:#f8dfa8;color:#6b211d;border-color:#6b291e}
+.ink-node.seal{box-shadow:0 0 0 2px #bd654b inset}
+.ink-row.past .ink-node{border:1px solid #a37956;opacity:.58}
+.ink-row.future .ink-node{opacity:.78}
+.ink-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;border-top:1px solid #9b6d4f;padding:8px 0 3px}
+.ink-legend span{display:inline-flex;align-items:center;gap:3px;font-size:11px}
+.ink-legend svg{height:17px;width:17px}
+
+.ascent-arena{
+  position:relative;isolation:isolate;overflow:hidden;height:clamp(210px,30vw,345px);margin:8px 0 12px;border:1px solid #a98566;
+  border-radius:12px 12px 6px 6px;background:#1c1d28;box-shadow:inset 0 0 0 3px #e4c29427,0 6px 18px #0006;
+}
+.arena-landscape{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-2}
+.ascent-arena figcaption{position:absolute;top:8px;left:50%;transform:translateX(-50%);text-align:center;padding:2px 10px;
+  max-width:75%;border:1px solid #b89169;border-radius:5px;color:#f6deb1;background:#241824dd;font:700 13px/1.4 "Songti SC",SimSun,serif;white-space:nowrap}
+.arena-unit{
+  position:absolute;bottom:7%;width:40%;height:89%;display:flex;align-items:center;justify-content:end;flex-direction:column;
+  text-align:center;isolation:isolate;transform-origin:50% 95%;--toward:16%;
+}
+.arena-unit::before{content:"";position:absolute;bottom:7px;width:85%;height:13px;z-index:-1;border-radius:50%;background:#32243d;filter:blur(5px);opacity:.78}
+.arena-unit.hero{left:7%}.arena-unit.enemy{right:7%;--toward:-16%}
+.arena-portrait{display:block;width:100%;min-height:0;height:100%;object-fit:contain;object-position:center bottom;filter:drop-shadow(4px 5px 4px #141018c4);animation:ascent-idle 3.7s ease-in-out infinite alternate;transform-origin:50% 95%}
+.arena-unit.enemy .arena-portrait{animation-delay:-1.2s}
+.arena-unit.enemy .opponent{height:86%}
+.arena-unit span{
+  position:absolute;bottom:-11px;max-width:100%;padding:1px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  border:1px solid #a98062;border-radius:5px;background:#201720eb;color:#f7dfbd;font-size:11px;line-height:1.4;
+}
+.arena-unit.attack{animation:ascent-attack .32s ease-out}
+.arena-unit.hurt{animation:ascent-hurt .36s ease-out}
+.arena-unit.falls{animation:ascent-fall .42s ease-out both}
+.arena-unit.ward .arena-portrait{filter:drop-shadow(0 0 8px #95eede) drop-shadow(2px 4px 5px #1810209a)}
+.arena-float{
+  position:absolute;left:0;right:0;top:22%;text-align:center;color:#ffe4a5;text-shadow:0 2px 5px #25111d,1px 0 #281720;
+  font-weight:800;font-size:clamp(15px,3vw,25px);animation:ascent-float .68s ease-out both;pointer-events:none;
+}
+.arena-strike{position:absolute;top:31%;right:15%;height:47%;width:29%;border-top:3px solid #ffedc8;border-radius:78% 20%;
+  transform:rotate(-36deg);box-shadow:0 -4px 10px #eca166;animation:ascent-float .34s ease-out both;pointer-events:none}
+@keyframes ascent-idle{from{transform:translateY(0)}to{transform:translateY(-3px) scaleY(1.016)}}
+@keyframes ascent-attack{0%,100%{transform:none}42%{transform:translateX(var(--toward)) rotate(3deg)}}
+@keyframes ascent-hurt{0%,100%{transform:none}26%{transform:translateX(calc(var(--toward) * -.6)) rotate(-4deg);filter:brightness(1.45)}}
+@keyframes ascent-fall{from{opacity:1}to{opacity:.3;transform:translateY(16%) rotate(-9deg)}}
+@keyframes ascent-float{from{opacity:1}75%{opacity:1}to{opacity:0;translate:0 -18px}}
+@media(max-width:700px){
+  .illustrated-route{grid-template-columns:1fr;gap:12px}.ink-map{max-height:min(278px,38vh)}
+  .illustrated .role-art{padding:4px 0}
+}
+@media(max-width:540px){
+  .illustrated .engraving{height:53px;margin:4px 0}
+  .ascent-arena{height:192px}
+  .arena-unit.hero{left:5%}.arena-unit.enemy{right:5%}
+  .cover-top .ascent-display{padding-inline:5px}
+  .map-layout aside{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){
+  .arena-unit.attack,.arena-unit.hurt,.arena-unit.falls,.arena-portrait,.arena-float,.arena-strike{animation:none}
+  .arena-unit.falls{opacity:.45}
+  .arena-float,.arena-strike{display:none}
+}

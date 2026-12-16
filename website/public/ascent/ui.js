@@ -4,6 +4,7 @@ import {colors,awakenings,materials,stanceNames,spirits,gifts} from './careers.j
 import {die,diceFace,badge,prediction,effects,workshop,suitList} from './tactics.js'
 import {keepers,keeperOf,chapter,chapters} from './keepers.js'
 import {upgraded,eventText,relicTier} from './expansion.js'
+import {battleStage,cardIllustration,combatMotion,combatSnapshot,heroArt,routeSheet} from './illustrated.js'
 import {burstDamage,debtCost,forecast,paths,canExchange,eventCard,drainGain,limits,healRoom,endPreview,cardIds,furyPower,odds,raiseOdds,hexCount,fatigueDamage,fatigueStart,roles,roleOf,canRemove,actualCost,cards,activeKeeper,restore,practice,create,act,preview,roomName,card,relics,intent,playable,restGain,events,eventAllowed} from './game.js'
 
 import {gameWindow} from '../game-window.js'
@@ -53,7 +54,7 @@ function face(id,i,action,disabled=false,compare=false,cost,state) {
   const primary=colors[c.owner]||'#a5acb4'
   const secondary=colors[c.partner]||primary
   const edge=`<i class="origin" style="--job-primary:${primary};--job-secondary:${secondary}" aria-hidden="true"></i>`
-  const copy=head+body+rankLabel(c.rarity)+edge
+  const copy=head+cardIllustration(c,id,color)+body+rankLabel(c.rarity)+edge
   const cls='card tier-'+c.rarity+(c.checks?' fate':'')
   return action?button(action,copy,i,cls,disabled):`<span class="${cls}">${copy}</span>`
 }
@@ -89,13 +90,13 @@ function codex(s){
       ${hallmark(k)}<p><strong>${k.item}</strong>　${k.boon}</p>
       ${button('practice','试战 →',k.id)}</section>`).join('')+'</div>'
 }
-function route(s){
+function route(s,illustrated){
   const rooms=s.route[s.floor-1],k=keeperOf(rooms[0])
   const label=s.floor===1?'入场券只有半张':s.floor===10?'赌城最后一桌':s.floor===31?'半张票的背面':k?(rooms[0].trial?'封印试炼':k.title):'高塔里的岔路'
   const line=s.floor===1?'「另一半，赢了我就给你。」52D 把骰子推过桌沿。挑一个对手，往第十层走。':
     s.floor===10?'52D 把发卡摘下，压在半张入场券上。「你想押什么？」':
     s.floor===31?'「你还记得吗？我们赌的，从来就不是这张票。」':k?'「'+k.quote+'」':'生命、金币、遗物和牌组会带到下一层。只能选一条路。'
-  return title('第 '+s.floor+' 层　/　'+chapters[chapter(s.floor)],label,line)+
+  const choices=title('第 '+s.floor+' 层　/　'+chapters[chapter(s.floor)],label,line)+
     '<div class="choices">'+rooms.map((r,i)=>{
       const boss=keeperOf(r)
       const extra=rooms[r.special||r.kind]
@@ -106,6 +107,7 @@ function route(s){
       return button('enter','<small>'+(icons[r.kind]||'✦')+'　'+(kinds[r.kind]||'险境')+'</small><h3>'+roomName(r)+'</h3>'+
         (['fight','elite','boss'].includes(r.kind)?'<span>'+preview(s,r.id,r)+'</span>'+modifiers(s,r).map(t=>'<p class="gold">'+t+' · '+traits[t]+'</p>').join(''):'')+desc+'<strong>进入　→</strong>',i,'choice '+r.kind)
     }).join('')+'</div>'
+  return illustrated?`<div class="illustrated-route">${routeSheet(s)}<section class="route-choices">${choices}</section></div>`:choices
 }
 function furyPanel(s){
   const f=s.fight
@@ -176,14 +178,15 @@ function energyMeter(f){
   return `<div class="resources"><b class="gold">能量 ${f.energy}</b>
     <span class="energy-meter" role="meter" aria-label="剩余能量" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${f.energy}">${segments}</span></div>`
 }
-function battle(s){
-  if(s.fight.bet)return title('庄家邀约','押一把？','五成赢 2 能量，失败扣 6 生命。当前金币 '+s.cash+'，生命 '+s.hp)+button('bet','接受')+button('bet','拒绝 · 敌人 +8 甲',1)+button('bet','支付 15 金币',2,'',s.cash<15)
-  if(s.fight.pledge?.length)return title('终局庄家','收债','选一件遗物，暂时封印两个回合。')+s.fight.pledge.map((id,i)=>button('seal',relics[id][0]+' · '+relics[id][1],i,'choice')).join('')
+function battle(s,illustrated,fx){
+  const stage=illustrated?battleStage(s,fx):''
+  if(s.fight.bet)return stage+title('庄家邀约','押一把？','五成赢 2 能量，失败扣 6 生命。当前金币 '+s.cash+'，生命 '+s.hp)+button('bet','接受')+button('bet','拒绝 · 敌人 +8 甲',1)+button('bet','支付 15 金币',2,'',s.cash<15)
+  if(s.fight.pledge?.length)return stage+title('终局庄家','收债','选一件遗物，暂时封印两个回合。')+s.fight.pledge.map((id,i)=>button('seal',relics[id][0]+' · '+relics[id][1],i,'choice')).join('')
   const f=s.fight,{action,damage,victory,lost,revived}=endPreview(s)
   const forecast=victory?'结束回合即可赢得战斗':lost?'若现在结束，本局将落败':revived?'若现在结束，将触发保命效果':damage?'若现在结束，将损失 '+damage+' 点生命':'本回合预计不会受伤'
   const curses=f.haunts.map(card)
   const playableNow=f.hand.some((id,i)=>playable(s,id,i))
-  return `${challengeInfo(s)}<div class="encounter">
+  return `${challengeInfo(s)}${stage}<div class="encounter">
     <div><small>第 ${f.turn} 回合　/　${kinds[s.room.kind]}</small><h2>${roomName(s.room)}</h2>
     <b class="red">生命 ${f.hp} / ${f.max}</b>　${bar(f.hp,f.max,f.armor,'敌人生命')}
     ${effects(s,true)}</div>
@@ -233,7 +236,7 @@ function shop(s){
   return title('夜市','夜市商店','购买后可以继续挑选。金币仅在本局有效。')+
     '<div class="shop-grid">'+goods.join('')+'</div>'+button('leave','离开夜市 →')
 }
-function scene(s){
+function scene(s,illustrated,fx){
   if(s.practice&&s.phase!=='battle')return title('图鉴试战 · '+keeperOf(s.room).name,s.phase==='won'?'试战胜利':'试战落败','主线进度未变。')+button('return','返回名录',0,'primary')
   switch(s.phase){
     case 'duplicate':return title('镜像之间','复制并强化一张牌','原牌仍留在牌组中。')+list(s.deck,(id,i)=>face(id,i,'duplicate'))+button('skip','跳过')
@@ -242,8 +245,8 @@ function scene(s){
       '<div class="choices">'+awakenings[s.role].map(([name,text],i)=>button('awaken','<h3>'+name+'</h3><p>'+text+'</p>',i,'choice')).join('')+'</div>'
     case 'thief':return title('奇遇','命运的窃贼','失去 8 点最大生命带走一张异职稀有牌，或选择下方交易。')+
       list(s.stolen,(id,i)=>face(id,i,'steal',s.max<=8))+button('gift','接受噩梦，获得 '+roles[s.giftIndex].name+'天赋 · '+gifts[s.giftIndex])+button('leave','收下 15 金币离开')
-    case 'route':return route(s)
-    case 'battle':return battle(s)
+    case 'route':return route(s,illustrated)
+    case 'battle':return battle(s,illustrated,fx)
     case 'pass':{
       const n=chapter(s.floor),hidden=s.floor===30
       return title(chapters[n]+' · 已攻克',hidden?'两枚封印，一张旧票':'下一站 · '+chapters[n+1],
@@ -303,7 +306,7 @@ function coverArt(){
         <path d="M0 -260 225 130H-225Z M0 260 225 -130H-225Z"/>
         ${Array.from({length:12},(_,i)=>`<path transform="rotate(${i*30})" fill="#ffdc91" d="M0 -328 3 -317 10 -314 3 -311 0 -300 -3 -311 -10 -314 -3 -317Z"/>`).join('')}
       </svg>
-      <img class="cover-card wheel" alt="" src="/ascent/wheel-of-fortune.webp">
+      <img class="cover-card wheel" alt="" src="${new URL('./wheel-of-fortune.webp',import.meta.url).href}">
       <svg class="cover-card reverse" viewBox="0 0 180 312" stroke="#dbb574" fill="none">
         <rect x="6" y="6" width="168" height="300" rx="4"/><rect x="11" y="11" width="158" height="290"/>
         <path d="M90 12 169 156 90 300 11 156Z M11 11 169 301M11 301 169 11"/>
@@ -313,14 +316,18 @@ function coverArt(){
         </g>
         <circle cx="90" cy="53" r="14"/><circle cx="90" cy="259" r="14"/>
       </svg>
-      <img class="cover-card tower" alt="" src="/ascent/tower.webp">
+      <img class="cover-card tower" alt="" src="${new URL('./tower.webp',import.meta.url).href}">
     </div>`
 }
-function chooseRole(r,active,home){
+function modeButton(illustrated){
+  return `<button type="button" class="ascent-display" data-act="display" aria-pressed="${illustrated}">${illustrated?'切换文字版':'切换动画版'}</button>`
+}
+function chooseRole(r,active,home,illustrated){
+  const art=illustrated?heroArt(r.id):new URL(r.art,import.meta.url).href
   return `<main class="role-page">
-    <div class="role-top">${button('backView',home?'← 返回主菜单':'← 返回结算')}<small>草饲高塔　/　职业选择</small></div>
+    <div class="role-top">${button('backView',home?'← 返回主菜单':'← 返回结算')}<small>草饲高塔　/　职业选择</small>${modeButton(illustrated)}</div>
     <div class="role-grid">
-      <section class="role-art"><img src="${new URL(r.art,import.meta.url).href}" alt="韦特塔罗 · ${r.tarot}" width="736" height="1280">
+      <section class="role-art"><img src="${art}" alt="${r.tarot} · ${r.name}" width="${illustrated?340:736}" height="${illustrated?390:1280}">
         <p>「${r.motto}」</p>
       </section>
       <section class="role-info">
@@ -344,13 +351,13 @@ function windowButtons(close){
   if(!close)return ''
   return (close.minimize?button('minimize','小窗'):'')+button('close','退出')
 }
-function homePage(s,started,saved,close){
+function homePage(s,started,saved,close,illustrated){
   const finished=['won','lost'].includes(s.phase)
   const active=started&&!finished
   const status=active?chapters[chapter(s.floor)]+'　·　第 '+s.floor+' 层　·　生命 '+s.hp+' / '+s.max:
     finished?(s.phase==='won'?'上局通关':'上局止步')+'　·　第 '+s.floor+' 层':'七职业　◆　三章旅程　◆　四十八位守关者'
   return `<section class="cover">
-    <div class="cover-top"><small>52D MEME　 /　文字版</small>${windowButtons(close)}</div>
+    <div class="cover-top"><small>52D MEME　 /　${illustrated?'动画版':'文字版'}</small><div>${modeButton(illustrated)} ${windowButtons(close)}</div></div>
     ${coverArt()}
     <div class="home-body">
       <div class="arcana-title" aria-hidden="true">XVI　✦　THE TOWER</div>
@@ -375,6 +382,9 @@ export function mount(host,uid,close,onPlaying,challenge) {
   root.append(css,panel)
   const scope=onPlaying?.group??'local'
   const legacyKey='52dmeme.ascent.1.'+uid
+  const displayKey=legacyKey+'.display'
+  let illustrated=true
+  try{illustrated=localStorage.getItem(displayKey)!=='text'}catch{}
   const normalKey=onPlaying?.group?legacyKey+'.group.'+scope:legacyKey
   const profileKey=legacyKey+'.profile.'+scope
   const dailyKey=profileKey+'.daily'
@@ -453,7 +463,8 @@ export function mount(host,uid,close,onPlaying,challenge) {
     if(s.practice)return
     try{localStorage.setItem(key,JSON.stringify(s));saved=true}catch{saved=false}
   }
-  function render(){
+  function render(fx=null){
+    panel.classList.toggle('illustrated',illustrated)
     const f=s.fight
     const snapshot=Number.isInteger(s.initialSeed)?[s.floor,s.hp,s.max,f?.hp??0,f?.block??0,f?.turn??0,s.initialSeed,roles.indexOf(roleOf(s)),f?.poison??0,f?.energy??0,s.path??0,1000+(s.level||0)+100*Number(!!s.inverse),...s.deck.slice(0,78)]:null
     if(onPlaying)onPlaying.daily=s.daily||0
@@ -461,7 +472,7 @@ export function mount(host,uid,close,onPlaying,challenge) {
     const deck=view==='deck',help=view==='help',role=roleOf(s)
     if(view==='roles'){
       panel.classList.remove('on-cover')
-      panel.innerHTML=chooseRole(selected,started&&!['won','lost'].includes(s.phase)?s:null,home)
+      panel.innerHTML=chooseRole(selected,started&&!['won','lost'].includes(s.phase)?s:null,home,illustrated)
       const cleared=progress.best[selected.id]??-1
       if(challenge?.level!=null&&cleared>=challenge.level-1)level=challenge.level
       if(challenge?.inverse&&cleared>=0)inverse=true
@@ -492,23 +503,28 @@ export function mount(host,uid,close,onPlaying,challenge) {
     if(home&&!s.practice){
       const body=view==='records'?records(progress,remote,!!onPlaying?.scores)+notice:view==='collection'?collection():help?rules:view==='codex'?codex(s):''
       panel.classList.toggle('on-cover',!body)
-      panel.innerHTML=body?button('backView','← 返回主菜单')+'<main class="menu-view">'+body+'</main>':homePage(s,started,saved,close)
+      panel.innerHTML=body?button('backView','← 返回主菜单')+modeButton(illustrated)+'<main class="menu-view">'+body+'</main>':homePage(s,started,saved,close,illustrated)
       return
     }
     panel.classList.remove('on-cover')
     const start=chapter(s.floor)*10
     const main=view==='codex'?codex(s):deck?title('本局牌组','全部 '+s.deck.length+' 张','按获得顺序排列，⁺ 表示已经强化。')+list(s.deck,(id,i)=>face(id,i)):
-      help?rules:scene(s)
-    panel.innerHTML=`<header><div><small>52D MEME　 /　文字试玩版</small><h1>草饲高塔 <em>${s.practice?'图鉴试战':chapters[chapter(s.floor)]}</em></h1></div>
-      <nav>${button('deck','牌组 '+s.deck.length)}${button('help','规则')}${s.practice?button('return','结束试战'):button('codex','名录')+button('home','主菜单')}${windowButtons(close)}</nav></header>
+      help?rules:(illustrated&&fx?.ending?battleStage(s,fx):'')+scene(s,illustrated,fx)
+    const showMap=illustrated&&s.phase==='route'&&!view
+    panel.innerHTML=`<header><div><small>52D MEME　 /　${illustrated?'动画版':'文字版'}</small><h1>草饲高塔 <em>${s.practice?'图鉴试战':chapters[chapter(s.floor)]}</em></h1></div>
+      <nav>${button('deck','牌组 '+s.deck.length)}${button('help','规则')}${s.practice?button('return','结束试战'):button('codex','名录')+button('home','主菜单')}${modeButton(illustrated)}${windowButtons(close)}</nav></header>
       <section class="status"><b class="gold">${s.daily?'每日 · ':''}升格 ${s.level||0}${s.inverse?' · 逆位':''}</b>${Number.isInteger(s.initialSeed)?`<span>种子 ${s.initialSeed}</span>`:''}<b>${role.name}${s.awake?' · '+s.awake:''}</b><b class="red">生命 ${s.hp} / ${s.max}</b>${goldLabel('金币 '+s.cash)}${s.practice?'试战 · 不存档':'<b>封印 '+s.seals+'/2</b>'}<span class="${saved?'':'warning'}">${s.practice?'':saved?'已保存至本机':'无法保存，退出会丢失进度'}</span></section>
-      ${s.practice?'':'<div class="track">'+s.route.slice(start,start+10).map((rooms,i)=>{
+      ${s.practice||showMap?'':'<div class="track">'+s.route.slice(start,start+10).map((rooms,i)=>{
         const floor=start+i+1
         return '<span title="第 '+floor+' 层" class="'+(floor===s.floor?'current':floor<s.floor?'done':'')+'">'+(floor<s.floor?'✓':rooms[0].trial?'◆':rooms[0].kind==='boss'?'♛':floor)+'</span>'
       }).join('')+'</div>'}
-      <div class="layout"><main>${view?button('backView','← 回到本局'):''}${main}</main>
+      <div class="layout${showMap?' map-layout':''}"><main>${view?button('backView','← 回到本局'):''}${main}</main>
       <aside>${s.inverse?`<p>逆位 · ${inversions[s.role]}</p>`:''}${s.awake?`<p><b>${s.awake}</b> · ${awakenings[role.id].find(([name])=>name===s.awake)?.[1]}</p>`:''}${s.gift!=null?`<p>窃取天赋 · ${gifts[s.gift]}</p>`:''}${s.path?`<p>${paths[s.path].name} · ${paths[s.path].tip}</p>`:''}${suitList(s)}${role.talent?`<section><h3>职业天赋 · ${role.talent.name}</h3><p>${role.talent.text}${s.fight&&role.talent.when==='firstFail'&&s.fight.failures?'（首败护甲已触发）':''}</p></section>`:''}${s.trophies.length?'<section><h3>守关信物 · '+s.trophies.length+'</h3>'+s.trophies.map(id=>'<p><strong>'+keepers[id].item+'</strong>　'+keepers[id].boon+'</p>').join('')+'</section>':''}<section><h3>随身遗物 · ${s.items.length}</h3>${s.items.map(id=>'<p><b class="gold">'+relics[id][0]+'</b>　'+relics[id][1]+'</p>').join('')}</section>
       <section><h3>牌桌记录</h3><ol aria-live="polite">${s.log.map(line=>'<li>'+line+'</li>').join('')}</ol></section></aside></div>`
+    if(showMap){
+      const map=panel.querySelector('.ink-map'),current=map.querySelector('.ink-row.current')
+      map.scrollTop=current.offsetTop-(map.clientHeight-current.offsetHeight)/2
+    }
     if(!s.practice&&['lost','won'].includes(s.phase)&&!view){
       const rank=doc.createElement('p')
       rank.textContent=notice||(s.synced?'群榜成绩已核验。':'')
@@ -563,7 +579,18 @@ export function mount(host,uid,close,onPlaying,challenge) {
     }
     if(a==='minimize')return close?.minimize()
     if(a==='close')return close?.()
+    if(a==='display'){
+      const seed=panel.querySelector('#seed')
+      if(seed)challenge={...challenge,seed:seed.value}
+      illustrated=!illustrated
+      try{localStorage.setItem(displayKey,illustrated?'animated':'text')}catch{}
+      render()
+      panel.querySelector('[data-act="display"]')?.focus({preventScroll:true})
+      if(view==='codex')filterRoster()
+      return
+    }
     if(a==='retry'){submit(s);return}
+    const before=illustrated?combatSnapshot(s):null
     if(a==='daily'){
       const day=remote?.day??dayOf(),config=daily(day)
       key=dailyKey
@@ -612,7 +639,7 @@ export function mount(host,uid,close,onPlaying,challenge) {
       }
       save()
     }
-    render()
+    render(illustrated?combatMotion(before,s,a):null)
     if(view==='codex')filterRoster()
     if(old!==s.phase||prior!==view||wasHome!==home)host.scrollIntoView({block:'start'})
   })

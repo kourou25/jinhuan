@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 390">
+<defs><linearGradient id="wing" x2="1" y2="1"><stop stop-color="#caabb1"/><stop offset=".45" stop-color="#77687e"/><stop offset="1" stop-color="#3e384f"/></linearGradient><linearGradient id="robe" x2="1" y2="1"><stop stop-color="#e4dcc1"/><stop offset=".5" stop-color="#9bada0"/><stop offset="1" stop-color="#354a53"/></linearGradient></defs>
+<g stroke="#252231" stroke-width="2.8" stroke-linejoin="round">
+<path fill="url(#wing)" d="M119 148Q31 61 14 37 14 87 37 99L16 93Q20 125 49 139L26 136Q39 172 65 176L47 181Q73 207 116 211L144 183ZM206 143Q286 66 328 52 323 88 298 110L326 98Q314 130 283 146L313 139Q299 172 274 178L295 177Q273 205 217 211L194 185Z"/>
+<path fill="url(#robe)" d="M141 112Q172 99 188 119L211 168 192 223 222 289 246 343 190 357 156 347 106 362 96 351Q116 294 119 260L123 205 120 165Z"/>
+<path fill="#bb9475" d="M149 344Q162 339 165 350L169 368 146 377 130 371 145 356ZM201 348L217 347 232 359 228 371 197 369Z"/>
+<path fill="#487672" d="M133 124Q151 147 167 149L204 132 207 149 173 188 196 233 181 240 158 195 144 220 126 216 142 177 124 150Z"/>
+<path fill="url(#robe)" d="M126 129L108 135 78 175 66 176 46 151 35 157Q44 205 73 207L118 183ZM198 130L216 135 247 170 273 142 285 150 267 195 240 202 197 175Z"/>
+<path fill="#c79e80" d="M139 64Q154 47 182 62L188 82 180 103 164 121 144 106 134 83Z"/>
+<path fill="#a47742" d="M133 77Q126 58 143 47L170 41 193 57 190 82 179 65 151 68 139 88Z"/>
+<path fill="#b58e51" d="M40 139L21 128 25 160 43 174 58 166 67 148 51 148ZM271 129L265 156 280 169 302 157 313 130 295 136Z"/>
+<path fill="none" stroke="#84ddd3" stroke-width="6" d="M54 154Q113 141 132 192T198 209Q229 197 276 154"/>
+<path fill="#ede0a3" stroke="#6c745f" d="M163 149L176 175 150 175Z"/>
+</g>
+<g fill="none" stroke="#f4dfc6" stroke-width="1.4" opacity=".66" stroke-linecap="round"><path d="M28 71Q69 133 116 159M28 112Q70 144 109 170M47 153L108 186M316 72Q268 121 224 156M313 111L227 173M286 160L221 191M308 148L253 172M129 224Q143 259 116 332M156 254L147 345M178 235Q188 299 219 340M150 85L156 86M171 84L177 82M157 100L168 100"/><circle cx="163" cy="63" r="35" stroke="#e3c372" stroke-dasharray="3 7"/><path stroke="#d3fbef" d="M55 152Q103 148 127 190T202 210Q245 183 277 153"/></g>
+</svg>
