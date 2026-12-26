@@ -20,7 +20,8 @@ const key = 'chat-bot-space-local-fixture'
 const GID = 8
 mkdirSync(join(root, 'data/db'), { recursive: true })
 mkdirSync(join(root, 'config'))
-writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nRATE_LIMIT=off\nMAIN_ACTIVATION=off\nCHAT_BOT_WEBHOOK_KEY=bot-space-webhook-fixture\nCHAT_REALTIME_GROUPS=${GID}\n`, { mode: 0o600 })
+const imageSpaceOff = process.env.TEST_IMAGE_SPACE_OFF === '1'
+writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nRATE_LIMIT=off\nMAIN_ACTIVATION=off\nCHAT_BOT_WEBHOOK_KEY=bot-space-webhook-fixture\nCHAT_REALTIME_GROUPS=${GID}\nIMAGE_SPACE_ENABLED=${imageSpaceOff ? 0 : 1}\n`, { mode: 0o600 })
 const db = new DatabaseSync(join(root, 'data/db/meme-hall.sqlite'))
 const freePort = async () => {
   const listener = createServer().listen(0, '127.0.0.1')
@@ -162,6 +163,46 @@ try {
   const imageURL = new URL(imagePayload.media[0].url)
   assert.equal(imageURL.origin, origin)
 
+  // 机器人用凭证取指令附件；/img 对机器人不可用，所以必须走这个接口。
+  const nativeBase = pushPath.replace(/\/messages$/, '')
+  const botGet = (path, token = install.push_token) => fetch(origin + nativeBase + path, { headers: { authorization: 'Bearer ' + token } })
+  const fixtureBytes = readFileSync(join(website, 'public/chat-abyss/badge.webp'))
+  const attachment = await botGet(`/events/${imagePayload.event_id}/media/0`)
+  assert.equal(attachment.status, 200, await attachment.clone().text())
+  assert.equal(attachment.headers.get('content-type'), 'image/webp')
+  assert.ok(Buffer.from(await attachment.arrayBuffer()).equals(fixtureBytes), 'bot receives the command attachment bytes')
+  assert.equal((await botGet(`/events/${imagePayload.event_id}/media/1`)).status, 404, 'index past the attachments')
+  assert.equal((await botGet(`/events/${pingPayload.event_id}/media/0`)).status, 404, 'command without attachments')
+  assert.equal((await botGet(`/events/${imagePayload.event_id}/media/0`, 'jhb_' + '0'.repeat(64))).status, 401, 'wrong token')
+  assert.equal((await botGet(`/events/00000000-0000-4000-8000-000000000000/media/0`)).status, 404, 'unknown event')
+
+  // 指令提到群成员时，回调带上站点画像；机器人只能取这条指令提到的人的图。
+  // 人物画像随群生图空间开关开放：TEST_IMAGE_SPACE_OFF=1 时验证关闭状态。
+  db.prepare(`INSERT INTO image_member_personas(group_id,user_id,aliases,look,memory,created_at,updated_at)
+    VALUES(?,?,?,?,?,unixepoch(),unixepoch())`).run(GID, helper.id, JSON.stringify(['小助手']), '圆脸，戴黑框眼镜', '爱喝奶茶')
+  const avatarKey = 'a/2026/12/' + 'ab'.repeat(12) + '.webp'
+  mkdirSync(join(root, 'data/storage/a/2026/12'), { recursive: true })
+  writeFileSync(join(root, 'data/storage', avatarKey), fixtureBytes)
+  db.prepare('UPDATE users SET avatar=? WHERE id=?').run('/img/' + avatarKey, helper.id)
+  const named = await send(member, '/ping 画小助手在摸鱼')
+  const namedPayload = await callbackFor(named.id)
+  const portraitPath = `/events/${namedPayload.event_id}/personas/${helper.id}/image`
+  assert.equal(pingPayload.personas, undefined, 'no personas when nobody is named')
+  if (imageSpaceOff) {
+    assert.equal(namedPayload.personas, undefined, 'personas stay hidden while the image space is paused')
+    assert.equal((await botGet(portraitPath)).status, 404, 'persona image is unavailable while paused')
+  } else {
+    const helperDisplay = db.prepare('SELECT COALESCE(nick,name,username) AS display FROM users WHERE id=?').get(helper.id).display
+    assert.deepEqual(namedPayload.personas, [{ user_id: helper.id, name: '小助手', display: helperDisplay,
+      look: '圆脸，戴黑框眼镜', memory: '爱喝奶茶', has_image: true }])
+    const portrait = await botGet(portraitPath)
+    assert.equal(portrait.status, 200, await portrait.clone().text())
+    assert.equal(portrait.headers.get('content-type'), 'image/webp')
+    assert.ok((await portrait.arrayBuffer()).byteLength > 0, 'avatar falls back as the persona image')
+    assert.equal((await botGet(`/events/${namedPayload.event_id}/personas/${other.id}/image`)).status, 404, 'member not named in this command')
+    assert.equal((await botGet(`/events/${pingPayload.event_id}/personas/${helper.id}/image`)).status, 404, 'member named in another command')
+  }
+
   const reply = await botPush({ text: 'pong', reply_to: ping.id })
   list = await main(other)
   assert.ok(!list.some(m => m.id === ping.id || m.id === reply.message_id))
@@ -257,7 +298,7 @@ try {
   db.prepare('DELETE FROM chat_members WHERE group_id=? AND user_id=?').run(GID, other.id)
   await api(`/chat/groups/${GID}/bot-space/members/${other.id}`, 404, { who: admin, method: 'PUT' })
 
-  console.log('BOT 空间：机器人推送、指令与回复、多行参数与附件回调、指令长度与回车边界、侧栏发言、成员标记 / 移回（含历史）、权限、未读 / @ / 预览 / 通知、实时投递过滤均通过')
+  console.log('BOT 空间：机器人推送、指令与回复、多行参数与附件回调、凭证取附件与人物画像、指令长度与回车边界、侧栏发言、成员标记 / 移回（含历史）、权限、未读 / @ / 预览 / 通知、实时投递过滤均通过')
 } catch (error) {
   if (logs) console.error(logs)
   throw error
