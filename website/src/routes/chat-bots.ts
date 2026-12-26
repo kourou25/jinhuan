@@ -8,12 +8,12 @@ import { isChatAdmin } from '../services/auth'
 import { isAnonGroup, tagMembers } from '../services/anon-identity'
 import { assertCurrentAccess, needMember } from '../services/chat-access'
 import { NEXT_ACCOUNT_ID_SQL } from '../services/account-ids'
-import { BOT_COMMAND, BOT_GROUP_LIMIT, BOT_TEXT_LIMIT, botCallbackUrl, botMaintainerActive, botSigningSecret, chatReplyCurrent, chatReplyStatements } from '../services/chat-bots'
+import { BOT_COMMAND, BOT_GROUP_LIMIT, BOT_TEXT_LIMIT, botCallbackUrl, botEventPersonas, botMaintainerActive, botMediaItems, botSigningSecret, chatReplyCurrent, chatReplyStatements } from '../services/chat-bots'
 import { mediaKeys, prepareMedia } from '../services/content-media'
 import { cleanMedia, sniffImage, sniffVideo } from '../services/media-format'
 import { commitUploadContent, storeUpload } from '../services/upload-operations'
-import { listPersonas, matchPersonas, personaImageFrom } from '../services/image-space-personas'
-import { sanitizeDirectImage } from '../services/image-space-image'
+import { personaImageFrom } from '../services/image-space-personas'
+import { sanitizeDirectImage, staticAttachmentMime } from '../services/image-space-image'
 import { cleanDeco, decoOf } from '../shared/deco'
 
 export const chatBots = new Hono<Ctx>()
@@ -366,15 +366,16 @@ export async function botGalleryUser(c: C) {
 // 机器人读取指令事件相关的图片。/img 需要登录态，机器人只能经这两个接口按凭证取图：
 // 事件须属于本安装、源消息未删除且未编辑，只能读到这条指令本身的附件和这条指令提到的群成员。
 const eventFetchWindow = 3600
-type BotEventSource = { group_id: number; args: string; command: string; media: string | null; image_key: string | null }
+type BotEventSource = { group_id: number; args: string; command: string; created_at: number; media: string | null; image_key: string | null }
 async function botEventSource(c: C) {
   const { id, install } = await authorizeBot(c)
   const eventId = c.req.param('event') ?? ''
   if (!uuid.test(eventId)) fail(404, '事件不存在')
-  const row = await c.env.DB.prepare(`SELECT i.group_id,e.args,e.command,m.media,m.image_key
+  const row = await c.env.DB.prepare(`SELECT i.group_id,e.args,e.command,e.created_at,m.media,m.image_key
     FROM chat_bot_events e JOIN chat_bot_installations i ON i.id=e.installation_id
     JOIN chat_messages m ON m.id=e.message_id AND m.group_id=i.group_id AND m.deleted=0 AND m.body=e.source_body
-    WHERE e.id=? AND e.installation_id=? AND e.created_at>unixepoch()-?`)
+    WHERE e.id=? AND e.installation_id=? AND e.created_at>unixepoch()-?
+      AND e.state IN ('delivering','delivered') AND m.edited_at IS NULL`)
     .bind(eventId, id, eventFetchWindow).first<BotEventSource>()
   if (!row || row.group_id !== install.group_id) fail(404, '事件不存在或已过期')
   return row!
@@ -386,37 +387,28 @@ const botImage = (c: C, bytes: Uint8Array, mime: string) => c.body(new Uint8Arra
 chatBots.get(nativePath + '/events/:event/media/:index', async c => {
   const source = await botEventSource(c)
   const index = Number(c.req.param('index'))
-  let keys: string[] = []
-  if (source.media) {
-    try {
-      const parsed = JSON.parse(source.media)
-      if (Array.isArray(parsed)) keys = parsed.filter(m => typeof m?.k === 'string' && m.k).map(m => m.k as string)
-    } catch { /* 按单图处理 */ }
-  }
-  if (!keys.length && source.image_key) keys = [source.image_key]
-  const key = Number.isSafeInteger(index) ? keys[index] : undefined
-  if (!key) fail(404, '附件不存在')
-  const object = await c.env.BUCKET.get(key!)
-  if (!object?.body) fail(404, '附件不存在')
-  const bytes = new Uint8Array(await new Response(object!.body).arrayBuffer())
-  const kind = sniffImage(bytes)
-  // 只交出静态图片；视频、实况和文件仍需走站内页面。
-  if (!kind || kind[0] === 'image/gif') fail(415, '附件不是可用的静态图片')
-  return botImage(c, bytes, kind![0])
+  const item = botMediaItems(source)[index]
+  if (!item) return fail(404, '附件不存在')
+  if (item.kind) return fail(415, '附件不是可用的静态图片')
+  const object = await c.env.BUCKET.get(item.k)
+  if (!object?.body) return fail(404, '附件不存在')
+  const bytes = new Uint8Array(await new Response(object.body).arrayBuffer())
+  const mime = staticAttachmentMime(bytes)
+  if (!mime) return fail(415, '附件不是可用的静态图片')
+  return botImage(c, bytes, mime)
 })
 
 chatBots.get(nativePath + '/events/:event/personas/:user/image', async c => {
   const source = await botEventSource(c)
   const userId = Number(c.req.param('user'))
-  if (source.command === 'chat' || isAnonGroup(source.group_id) || !Number.isSafeInteger(userId)) fail(404, '画像不存在')
+  if (!Number.isSafeInteger(userId)) return fail(404, '画像不存在')
   // 重新在指令里认人，确保机器人只能取到这条指令提到的成员。
-  const hit = matchPersonas(await listPersonas(c.env.DB, source.group_id), source.args).find(m => m.row.user_id === userId)
-  if (!hit) fail(404, '画像不存在')
-  const raw = await personaImageFrom(c.env.BUCKET, c.env.PUBLIC_LINK_FETCH, new URL(c.req.url).host, hit!.row)
+  const hit = (await botEventPersonas(c.env, source)).find(m => m.row.user_id === userId)
+  if (!hit) return fail(404, '画像不存在')
+  const raw = await personaImageFrom(c.env.BUCKET, c.env.PUBLIC_LINK_FETCH, new URL(c.req.url).host, hit.row)
   const cleaned = raw ? await sanitizeDirectImage(raw) : null
-  if (!cleaned || cleaned instanceof Uint8Array) fail(404, '画像没有可用图片')
-  const image = cleaned as { bytes: Uint8Array; mime: string }
-  return botImage(c, image.bytes, image.mime)
+  if (!cleaned) return fail(404, '画像没有可用图片')
+  return botImage(c, cleaned.bytes, cleaned.mime)
 })
 
 chatBots.post(nativePath + '/uploads', async c => {

@@ -64,14 +64,18 @@ curl "https://52dmeme.com/api/chat-bots/<安装编号>/events/<event_id>/media/<
 
 `序号` 从 0 开始，与 `media` 数组顺序一致。只返回 PNG、JPEG、WebP 静态图片；视频、实况、GIF 和文件返回 415。事件须属于本安装、在一小时内创建，源消息未删除也未编辑，否则返回 404。
 
-指令文字里提到群成员（按昵称或外号识别，规则与群生图空间的人物画像相同）时，回调另带 `personas` 数组；没有提到或者是匿名群、`chat` 对话时不含该字段。`personas` 和画像图接口不受群生图空间开关 `IMAGE_SPACE_ENABLED` 影响，群成员没填画像时也会按昵称识别并提供头像。每项包括 `user_id`、命中的名字 `name`、昵称 `display`、本人填写的长相 `look` 和特点 `memory`（未填为空串），以及 `has_image`。`has_image` 为 `true` 时可取画像图，优先本人上传的形象图，其次头像：
+开放画像后，回调在指令提到本群成员的昵称或外号时附带 `personas` 数组。匿名群、`chat` 对话和未匹配成员的指令不含该字段。每项包括 `user_id`、命中的名字 `name`、昵称 `display`、本人填写的长相 `look` 和特点 `memory`（未填为空串），以及 `has_image`。成员没有填写画像时也可按昵称匹配。取图优先使用本人上传的形象图，其次使用头像。
 
 ```bash
 curl "https://52dmeme.com/api/chat-bots/<安装编号>/events/<event_id>/personas/<user_id>/image" \
   -H "Authorization: Bearer $PUSH_TOKEN" -o persona
 ```
 
-只能取到这条指令提到的成员，其他成员返回 404。
+站点可通过 `CHAT_BOT_PERSONAS_ENABLED` 管理机器人画像权限。未配置时，须同时启用全站生图空间（`IMAGE_SPACE_ENABLED=1`）和当前群的生图空间，且符合该群访问策略。设为 `1` 后，所有非匿名群的机器人都可独立获得指令提到的成员画像，网页生图空间仍沿用原开关。设为 `0` 则禁用机器人画像。上述设置不影响普通指令附件。
+
+取图会重新检查当前权限、存储状态、群成员资格和指令匹配结果。关闭画像后，画像图接口返回 404。
+
+两种取图接口都只接受正在投递或已投递的事件。原消息一经编辑，即使恢复原文也不能继续取图。以文件发送的图片、动态 WebP 和 APNG 均返回 415。
 
 想接入对话时，给自己的回调登记「聊天身份名」。每群可以有多个身份。群友发送 `@机器人 你好` 或 `/chat 你好` 时，选中的回调收到同样的 `type: "chat.command"`，其中 `command: "chat"`、`args: "你好"`，并附上 `chat_name` 和 `conversation_id`。接收端以 `conversation_id` 保存上下文。重新选择身份会签发新的会话编号。
 

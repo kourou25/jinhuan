@@ -203,9 +203,12 @@ export function createDuelPanel({
   pane.append(panel)
   let savedScroll = null
   let destroyed = false
+  // 与 chat.css 的全屏规则一致，手机横屏时不能让记录侧栏也占满整个视口。
+  const fullscreen = pane.ownerDocument.defaultView.matchMedia('(max-width: 640px), (max-height: 500px)')
+  const canDock = () => pane.clientWidth >= 720 && !fullscreen.matches
   function layout() {
     if (panel.hidden) return
-    const wide = pane.clientWidth >= 720
+    const wide = canDock()
     if (!wide && savedScroll === null) savedScroll = scroller.scrollTop
     pane.classList.add('gr-open')
     pane.classList.toggle('gr-wide', wide)
@@ -232,6 +235,7 @@ export function createDuelPanel({
     dress('scene')
     dress('back')
     observer.observe(pane)
+    fullscreen.addEventListener('change', layout)
     animate(panel, [{ transform: 'translateX(24px)', opacity: 0 }, { transform: 'none', opacity: 1 }], 240)
     follow = true
     if (net) net.poke()
@@ -248,6 +252,7 @@ export function createDuelPanel({
     unpeek()
     stopTimer()
     observer.disconnect()
+    fullscreen.removeEventListener('change', layout)
     for (const dialog of panel.querySelectorAll('dialog[open]')) dialog.close()
     panel.hidden = true
     tune()
@@ -3711,7 +3716,7 @@ export function createDuelPanel({
   // 放得下牌桌加侧栏时才用侧栏。
   const docked = () => el('log').parentNode === aside
   function dock() {
-    const table = pane.clientWidth >= 720 && !panel.hidden && view === 'table' && !!room
+    const table = canDock() && !panel.hidden && view === 'table' && !!room
     if (table !== docked()) {
       if (table) {
         el('log').classList.remove('pulling')

@@ -5,6 +5,8 @@ import { CHAT_HISTORY_FLOOR } from './chat-access'
 import { isAnonGroup, messagePeople, publicCtx } from './anon-identity'
 import type { Media } from './content-media'
 import { listPersonas, matchPersonas, personaHasImage } from './image-space-personas'
+import { findImageSpace, imageSpaceEnabled, validateImageSpaceGroup } from './image-space'
+import { checkImageSpaceReadiness } from './image-space-readiness'
 
 const MAX_ATTEMPTS = 5
 const RETENTION = 7 * 86400
@@ -250,9 +252,8 @@ type Delivery = {
 }
 
 const mediaKinds = { v: 'video', l: 'live', g: 'gif', f: 'file' } as const
-function deliveryMedia(event: Delivery) {
-  const origin = event.media_origin
-  if (!origin) return []
+// 回调和凭证取图共用同一顺序，非图片条目也要占位。
+export function botMediaItems(event: Pick<Delivery, 'media' | 'image_key'> & Partial<Pick<Delivery, 'width' | 'height' | 'image_mime'>>) {
   let items: Media[] = []
   if (event.media) {
     try {
@@ -261,24 +262,34 @@ function deliveryMedia(event: Delivery) {
     } catch { /* Fall back to the single image. */ }
   }
   if (!items.length && event.image_key) {
-    items = [{ k: event.image_key, w: event.width, h: event.height, kind: event.image_mime === 'image/gif' ? 'g' : undefined }]
+    items = [{ k: event.image_key, w: event.width ?? null, h: event.height ?? null, kind: event.image_mime === 'image/gif' ? 'g' : undefined }]
   }
-  return items.map(m => ({
+  return items
+}
+function deliveryMedia(event: Delivery) {
+  const origin = event.media_origin
+  if (!origin) return []
+  return botMediaItems(event).map(m => ({
     url: new URL('/img/' + m.k, origin).href,
     kind: m.kind ? mediaKinds[m.kind] : 'image', w: m.w ?? null, h: m.h ?? null,
   }))
 }
 
-// 指令里提到的群成员画像，识别规则与网页生图空间一致，但不受生图空间开关影响。
-// 匿名群和对话指令不带，避免传出真实身份。只给文字和有没有图，图片要用机器人凭证从 events/{事件}/personas/{用户}/image 取。
-async function deliveryPersonas(env: Env, event: Delivery) {
+// 指令里提到的群成员画像，规则与网页生图空间一致。匿名群和对话指令不带，避免传出真实身份。
+// 取图和投递使用同一套判断。未单独授权时沿用网站和当前群的生图空间权限。
+export async function botEventPersonas(env: Env, event: Pick<Delivery, 'group_id' | 'command' | 'args' | 'created_at'>) {
   if (event.command === 'chat' || isAnonGroup(event.group_id) || !event.args) return []
+  const independent = env.CHAT_BOT_PERSONAS_ENABLED === '1'
+  if (!independent && (env.CHAT_BOT_PERSONAS_ENABLED !== undefined || !imageSpaceEnabled(env))) return []
   const db = env.DB
   try {
-    return matchPersonas(await listPersonas(db, event.group_id), event.args).map(({ row, name }) => ({
-      user_id: row.user_id, name, display: row.display, look: row.look, memory: row.memory,
-      has_image: personaHasImage(row),
-    }))
+    if (!independent) {
+      const space = await findImageSpace(db, event.group_id)
+      if (space?.enabled !== 1 || !(await validateImageSpaceGroup(db, event.group_id, space.policy))) return []
+    }
+    if (!(await checkImageSpaceReadiness(env)).ready) return []
+    const rows = await listPersonas(db, event.group_id)
+    return matchPersonas(rows, event.args).filter(({ row }) => row.updated_at <= event.created_at)
   } catch { return [] } // 画像只是辅助信息，读取失败不影响指令投递。
 }
 
@@ -323,7 +334,10 @@ export async function deliverBotEvent(env: Env, id: string) {
         event.sender_id = Number(p?.id ?? -1); event.sender_username = String(p?.username ?? '鱼友')
       }
       const media = deliveryMedia(event)
-      const personas = await deliveryPersonas(env, event)
+      const personas = (await botEventPersonas(env, event)).map(({ row, name }) => ({
+        user_id: row.user_id, name, display: row.display, look: row.look, memory: row.memory,
+        has_image: personaHasImage(row),
+      }))
       const payload = JSON.stringify({
         type: 'chat.command', event_id: id, installation_id: event.installation_id,
         group_id: event.group_id, message_id: event.message_id,

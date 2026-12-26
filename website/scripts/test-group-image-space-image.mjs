@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import sharp from 'sharp'
-import { directImageDecoderAvailable, sanitizeDirectImage } from '../src/services/image-space-image.ts'
+import { directImageDecoderAvailable, sanitizeDirectImage, staticAttachmentMime } from '../src/services/image-space-image.ts'
 import {
   ANIMATED_PNG, CORRUPT_PNG, JPG, MULTI_PICTURE_JPG, OVER_EDGE_PNG, OVER_PIXELS_PNG,
   PNG, TRAILING_PNG, TRUNCATED_PNG, WEBP,
@@ -12,6 +12,16 @@ const fixtures = [
   ['image/jpeg', JPG],
   ['image/webp', WEBP],
 ]
+
+test('bot attachments accept static formats but reject animated and multi-picture containers', () => {
+  for (const [mime, input] of fixtures) assert.equal(staticAttachmentMime(input), mime)
+  for (const input of [ANIMATED_PNG, MULTI_PICTURE_JPG, TRUNCATED_PNG, TRAILING_PNG, WEBP.slice(0, -2)]) {
+    assert.equal(staticAttachmentMime(input), null)
+  }
+  const animation = Buffer.concat([WEBP.subarray(0, 12), Buffer.from('ANIM'), Buffer.alloc(4), WEBP.subarray(12)])
+  animation.writeUInt32LE(animation.length - 8, 4)
+  assert.equal(staticAttachmentMime(animation), null)
+})
 
 test('decodes, sanitizes metadata, and preserves each supported image format', async () => {
   for (const [mime, input] of fixtures) {

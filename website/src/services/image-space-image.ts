@@ -54,7 +54,7 @@ function crc32(b: Uint8Array, from: number, to: number): number {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-function validPng(b: Uint8Array): boolean {
+function validPng(b: Uint8Array, dimensions = checkDimensions): boolean {
   const signature = [137, 80, 78, 71, 13, 10, 26, 10]
   if (b.length < 45 || !signature.every((x, i) => b[i] === x)) return false
   let at = 8, first = true, hasIdat = false, endedIdat = false, hasIend = false
@@ -65,7 +65,7 @@ function validPng(b: Uint8Array): boolean {
     const name = String.fromCharCode(b[at + 4], b[at + 5], b[at + 6], b[at + 7])
     if (crc32(b, at + 4, at + 8 + size) !== u32be(b, at + 8 + size)) return false
     if (first) {
-      if (name !== 'IHDR' || size !== 13 || !checkDimensions(u32be(b, at + 8), u32be(b, at + 12))) return false
+      if (name !== 'IHDR' || size !== 13 || !dimensions(u32be(b, at + 8), u32be(b, at + 12))) return false
       first = false
     } else if (name === 'IHDR') return false
     if (name === 'acTL' || name === 'fcTL' || name === 'fdAT') return false
@@ -84,7 +84,7 @@ function validPng(b: Uint8Array): boolean {
 }
 
 const JPEG_SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])
-function validJpeg(b: Uint8Array): boolean {
+function validJpeg(b: Uint8Array, dimensions = checkDimensions): boolean {
   if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return false
   let at = 2, hasSos = false, hasSof = false, ended = false
   while (at < b.length) {
@@ -100,7 +100,7 @@ function validJpeg(b: Uint8Array): boolean {
     const data = at + 2, dataEnd = at + length
     if (marker === 0xe2 && dataEnd - data >= 4 && b[data] === 0x4d && b[data + 1] === 0x50 && b[data + 2] === 0x46 && b[data + 3] === 0x00) return false
     if (JPEG_SOF.has(marker)) {
-      if (length < 8 || !checkDimensions((b[data + 3] << 8) | b[data + 4], (b[data + 1] << 8) | b[data + 2])) return false
+      if (length < 8 || !dimensions((b[data + 3] << 8) | b[data + 4], (b[data + 1] << 8) | b[data + 2])) return false
       hasSof = true
     }
     at = dataEnd
@@ -144,6 +144,16 @@ function validWebp(b: Uint8Array): boolean {
     at = end
   }
   return at === b.length && hasImage
+}
+
+// 已入库附件按原字节返回，不解码或缩放，因此无需套用生图解码器的尺寸限额。
+export function staticAttachmentMime(bytes: Uint8Array): DirectImageMime | null {
+  const mime = sniffMime(bytes)
+  const positive = (w: number, h: number) => w > 0 && h > 0
+  if (mime === 'image/png' && validPng(bytes, positive)) return mime
+  if (mime === 'image/jpeg' && validJpeg(bytes, positive)) return mime
+  if (mime === 'image/webp' && validWebp(bytes)) return mime
+  return null
 }
 
 export function sanitizeDirectImage(bytes: Uint8Array, mime: DirectImageMime): Promise<Uint8Array | null>

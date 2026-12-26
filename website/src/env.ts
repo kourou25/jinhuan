@@ -4,6 +4,7 @@ export interface Env {
   BOTTLE_APP_ID?: string
   DB: D1Database
   CHAT_BOT_WEBHOOK_KEY?: string
+  CHAT_BOT_PERSONAS_ENABLED?: string // 1 独立开放，0 关闭，未配置时跟随群生图空间
   PUBLIC_BOT_CALLBACK?: (url: string, opts: {method: string; signal: AbortSignal; headers: Record<string,string>; body: string | Uint8Array}) => Promise<Response>
   CHAT_REALTIME?: {
     /** CHAT_REALTIME_GROUPS 解析结果：不填 = 所有群（size 为 Infinity），off = 关闭（size 0） */

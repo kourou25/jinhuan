@@ -20,7 +20,10 @@ const key = 'chat-bot-space-local-fixture'
 const GID = 8
 mkdirSync(join(root, 'data/db'), { recursive: true })
 mkdirSync(join(root, 'config'))
-writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nRATE_LIMIT=off\nMAIN_ACTIVATION=off\nCHAT_BOT_WEBHOOK_KEY=bot-space-webhook-fixture\nCHAT_REALTIME_GROUPS=${GID}\n`, { mode: 0o600 })
+const imageSpaceOff = process.env.TEST_IMAGE_SPACE_OFF === '1'
+const botPersonas = process.env.TEST_BOT_PERSONAS
+const override = botPersonas === '1' || botPersonas === '0' ? `CHAT_BOT_PERSONAS_ENABLED=${botPersonas}\n` : ''
+writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nRATE_LIMIT=off\nMAIN_ACTIVATION=off\nCHAT_BOT_WEBHOOK_KEY=bot-space-webhook-fixture\nCHAT_REALTIME_GROUPS=${GID}\nIMAGE_SPACE_ENABLED=${imageSpaceOff ? 0 : 1}\n${override}`, { mode: 0o600 })
 const db = new DatabaseSync(join(root, 'data/db/meme-hall.sqlite'))
 const freePort = async () => {
   const listener = createServer().listen(0, '127.0.0.1')
@@ -175,36 +178,64 @@ try {
   assert.equal((await botGet(`/events/${imagePayload.event_id}/media/0`, 'jhb_' + '0'.repeat(64))).status, 401, 'wrong token')
   assert.equal((await botGet(`/events/00000000-0000-4000-8000-000000000000/media/0`)).status, 404, 'unknown event')
 
+  const mediaPath = `/events/${imagePayload.event_id}/media/`
+  const initialMedia = db.prepare('SELECT media FROM chat_messages WHERE id=?').get(withImage.id).media
+  const setMedia = db.prepare('UPDATE chat_messages SET media=? WHERE id=?')
+  try {
+    const items = ['f', 'l', 'v', 'g'].map(kind => ({ kind, k: imageKey }))
+    setMedia.run(JSON.stringify([...items, { k: imageKey }]), withImage.id)
+    for (let i = 0; i < items.length; i++) assert.equal((await botGet(mediaPath + i)).status, 415)
+    const last = await botGet(mediaPath + items.length)
+    assert.equal(last.status, 200, 'skipping non-images must not change callback indexes')
+    await last.body?.cancel()
+  } finally { setMedia.run(initialMedia, withImage.id) }
+  db.prepare('UPDATE chat_messages SET edited_at=unixepoch() WHERE id=?').run(withImage.id)
+  assert.equal((await botGet(mediaPath + 0)).status, 404, 'same text after editing is still an edit')
+
   // 指令提到群成员时，回调带上站点画像；机器人只能取这条指令提到的人的图。
-  // 测试服务关闭了群生图空间（未设 IMAGE_SPACE_ENABLED），画像和头像仍然可用。
+  // 人物画像随群生图空间开关开放：TEST_IMAGE_SPACE_OFF=1 时验证关闭状态。
   db.prepare(`INSERT INTO image_member_personas(group_id,user_id,aliases,look,memory,created_at,updated_at)
     VALUES(?,?,?,?,?,unixepoch(),unixepoch())`).run(GID, helper.id, JSON.stringify(['小助手']), '圆脸，戴黑框眼镜', '爱喝奶茶')
   const avatarKey = 'a/2026/12/' + 'ab'.repeat(12) + '.webp'
   mkdirSync(join(root, 'data/storage/a/2026/12'), { recursive: true })
   writeFileSync(join(root, 'data/storage', avatarKey), fixtureBytes)
   db.prepare('UPDATE users SET avatar=? WHERE id=?').run('/img/' + avatarKey, helper.id)
+  const beforeSpace = await send(member, '/ping 画小助手')
+  assert.equal(!!(await callbackFor(beforeSpace.id)).personas, botPersonas === '1', 'no group image space')
+  db.prepare(`INSERT INTO image_spaces(group_id,policy,enabled,updated_by,created_at,updated_at)
+    VALUES(?,'members_only',1,?,unixepoch(),unixepoch())`).run(GID, admin.id)
   const named = await send(member, '/ping 画小助手在摸鱼')
   const namedPayload = await callbackFor(named.id)
+  const portraitPath = `/events/${namedPayload.event_id}/personas/${helper.id}/image`
   assert.equal(pingPayload.personas, undefined, 'no personas when nobody is named')
-  const helperDisplay = db.prepare('SELECT COALESCE(nick,name,username) AS display FROM users WHERE id=?').get(helper.id).display
-  assert.deepEqual(namedPayload.personas, [{ user_id: helper.id, name: '小助手', display: helperDisplay,
-    look: '圆脸，戴黑框眼镜', memory: '爱喝奶茶', has_image: true }])
-  const portrait = await botGet(`/events/${namedPayload.event_id}/personas/${helper.id}/image`)
-  assert.equal(portrait.status, 200, await portrait.clone().text())
-  assert.equal(portrait.headers.get('content-type'), 'image/webp')
-  assert.ok((await portrait.arrayBuffer()).byteLength > 0, 'avatar falls back as the persona image')
-  assert.equal((await botGet(`/events/${namedPayload.event_id}/personas/${other.id}/image`)).status, 404, 'member not named in this command')
-  assert.equal((await botGet(`/events/${pingPayload.event_id}/personas/${helper.id}/image`)).status, 404, 'member named in another command')
-
-  // 没填过画像的群友：按昵称识别，只带头像。
-  const otherAvatarKey = 'a/2026/12/' + 'cd'.repeat(12) + '.webp'
-  writeFileSync(join(root, 'data/storage', otherAvatarKey), fixtureBytes)
-  db.prepare("UPDATE users SET nick='阿呆',avatar=? WHERE id=?").run('/img/' + otherAvatarKey, other.id)
-  const byNick = await callbackFor((await send(member, '/ping 把阿呆画成猫')).id)
-  assert.deepEqual(byNick.personas, [{ user_id: other.id, name: '阿呆', display: '阿呆', look: '', memory: '', has_image: true }])
-  const plainAvatar = await botGet(`/events/${byNick.event_id}/personas/${other.id}/image`)
-  assert.equal(plainAvatar.status, 200, await plainAvatar.clone().text())
-  assert.equal(plainAvatar.headers.get('content-type'), 'image/webp')
+  if (botPersonas === '0' || (imageSpaceOff && botPersonas !== '1')) {
+    assert.equal(namedPayload.personas, undefined, 'personas stay hidden while the image space is paused')
+    assert.equal((await botGet(portraitPath)).status, 404, 'persona image is unavailable while paused')
+  } else {
+    const helperDisplay = db.prepare('SELECT COALESCE(nick,name,username) AS display FROM users WHERE id=?').get(helper.id).display
+    assert.deepEqual(namedPayload.personas, [{ user_id: helper.id, name: '小助手', display: helperDisplay,
+      look: '圆脸，戴黑框眼镜', memory: '爱喝奶茶', has_image: true }])
+    const portrait = await botGet(portraitPath)
+    assert.equal(portrait.status, 200, await portrait.clone().text())
+    assert.equal(portrait.headers.get('content-type'), 'image/webp')
+    assert.ok((await portrait.arrayBuffer()).byteLength > 0, 'avatar falls back as the persona image')
+    assert.equal((await botGet(`/events/${namedPayload.event_id}/personas/${other.id}/image`)).status, 404, 'member not named in this command')
+    assert.equal((await botGet(`/events/${pingPayload.event_id}/personas/${helper.id}/image`)).status, 404, 'member named in another command')
+    // 没填过画像的群友按昵称识别，使用站内头像。
+    const otherAvatarKey = 'a/2026/12/' + 'cd'.repeat(12) + '.webp'
+    writeFileSync(join(root, 'data/storage', otherAvatarKey), fixtureBytes)
+    db.prepare("UPDATE users SET nick='阿呆',avatar=? WHERE id=?").run('/img/' + otherAvatarKey, other.id)
+    const byNick = await callbackFor((await send(member, '/ping 把阿呆画成猫')).id)
+    assert.deepEqual(byNick.personas, [{ user_id: other.id, name: '阿呆', display: '阿呆', look: '', memory: '', has_image: true }])
+    const plainAvatar = await botGet(`/events/${byNick.event_id}/personas/${other.id}/image`)
+    assert.equal(plainAvatar.status, 200)
+    assert.equal(plainAvatar.headers.get('content-type'), 'image/webp')
+    await plainAvatar.body?.cancel()
+    db.prepare('UPDATE image_spaces SET enabled=0 WHERE group_id=?').run(GID)
+    assert.equal((await botGet(portraitPath)).status, botPersonas === '1' ? 200 : 404, 'group disabled after callback')
+    const paused = await send(member, '/ping 小助手暂停')
+    assert.equal(!!(await callbackFor(paused.id)).personas, botPersonas === '1', 'independent permission only')
+  }
 
   const reply = await botPush({ text: 'pong', reply_to: ping.id })
   list = await main(other)
