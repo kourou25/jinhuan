@@ -3683,6 +3683,35 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel .room-seat .room-team.team-2, .cm-duel .seat-role.team-2 { background: #2f7d4f; color: #fff; }
 .cm-duel .room-seat .room-team.team-3, .cm-duel .seat-role.team-3 { background: #a67a12; color: #fff; }
 
+/* ---- 外观：选了别的背景或卡背才用到这里。不整张压暗，只在有字的地方垫底。 */
+.cm-duel[data-scene=lake]:not(.in-lobby)::before { inset: 0; aspect-ratio: auto; background: url("/chat-duel/looks/bg-tall.webp") center / cover no-repeat; }
+.cm-duel.flat[data-scene=lake]:not(.in-lobby)::before { background-image: url("/chat-duel/looks/bg-wide.webp"); }
+.cm-duel[data-scene=lake]:not(.in-lobby)::after { background: linear-gradient(#0c1a22cc, #0c1a2200 20%); }
+.cm-duel[data-scene=lake]:not(.in-lobby) .duel-centre::before { background: radial-gradient(circle, #fff3dc 0, #ffdfae80 30%, #0000 62%); opacity: .35; }
+.cm-duel[data-scene=lake].my-turn:not(.in-lobby) .duel-centre::before { opacity: .9; }
+.cm-duel[data-scene=lake]:not(.in-lobby) .duel-mine { background: linear-gradient(#0c1a2200, #0c1a22a6 34px, #0c1a22d1); }
+.cm-duel[data-scene=lake]:not(.in-lobby) [data-part=log]:not(.open) { background: #0c1a22d1; }
+.cm-duel[data-scene=lake]:not(.in-lobby) [data-part=roster] .seat-text small { color: #fff6e0; text-shadow: 0 0 2px #0c1a22, 0 0 4px #0c1a22, 0 1px 3px #0c1a22, 0 0 8px #0c1a22; }
+.cm-duel[data-scene=lake]:not(.in-lobby) [data-part=hint] { text-shadow: 0 0 2px #0c1a22, 0 1px 3px #000c; background: radial-gradient(ellipse 52% 60% at 50% 50%, #0c1a22d9, #0c1a2299 60%, #0c1a2200); }
+.cm-duel[data-scene=lake]:not(.in-lobby) > .duel-head button { color: #f3e9d2; text-shadow: 0 1px 3px #000c; }
+.cm-duel.duel-side[data-scene=lake]::before { display: block; }
+.cm-duel.duel-side[data-scene=lake]::after { display: block; background: #0c1a22cc; }
+.cm-duel[data-back=family] { --back: image-set(url("/chat-duel/looks/card-back-small.webp") 2x, url("/chat-duel/looks/card-back.webp") 5x) center / 100% 100% no-repeat; }
+.cm-duel[data-back=family] :is(.card-back, [data-part=choice] .back:not(.cm-ibtn)) { background: var(--back); box-shadow: 0 0 0 1px #0d1228; }
+.cm-duel[data-back=family] [data-part=stage]:empty::before { content: ""; grid-area: 1 / 1; background: var(--back); box-shadow: 0 0 0 1px #0d1228, 2px 3px 0 -1px #131a38, 2px 3px 0 0 #dcb56699, 4px 6px 0 -1px #131a38, 4px 6px 0 0 #dcb56666, 0 12px 26px #0009; }
+/* 圆窗里画着人，剩余张数挪到右上角，和座位上的手牌数一个样子。 */
+.cm-duel[data-back=family] [data-part=stage]:empty:not([data-pile=""])::after { content: attr(data-pile); grid-area: 1 / 1; place-self: center; translate: 34px -50px; min-width: 32px; padding: 5px; border-radius: 4px; background: linear-gradient(#fbf1da, #d9c49a); color: #2a1c08; box-shadow: 0 0 0 1px #6b4a1c, 0 2px 6px #0009; font: 800 15px/1 system-ui, sans-serif; text-align: center; }
+.cm-duel:is(.short,.crowd,.tiny)[data-back=family] [data-part=stage]:empty::after { font-size: 22px !important; }
+.cm-duel[data-back=family] [data-part=choice] .back:not(.cm-ibtn) { display: grid; place-items: end center; padding: 0 0 5px; }
+.cm-duel[data-back=family] [data-part=choice] .back span { padding: 2px 6px; border-radius: 4px; background: #0c1a22e6; color: #ffe9b0; font-size: 12px; }
+.cm-duel [data-part=lookList] section { display: flex; flex-wrap: wrap; gap: 10px; }
+.cm-duel [data-part=lookList] h4 { flex: 1 0 100%; margin: 12px 0 0; color: #f3dfae; font: 700 16px/1.4 var(--brush); }
+.cm-duel [data-part=lookList] button:not(.cm-ibtn) { display: grid; justify-items: center; gap: 7px; padding: 7px 7px 8px; }
+.cm-duel [data-part=lookList] i { display: block; width: 100px; height: 98px; border-radius: 7px; background: url("/chat-duel/hills.webp") 50% 100% / 150% no-repeat, linear-gradient(#16323a, #1d4046); }
+.cm-duel [data-part=lookList] .look-scene.lake { background: url("/chat-duel/looks/bg-small.webp") center / cover; }
+.cm-duel [data-part=lookList] .look-back { width: 74px; height: 104px; margin-inline: 13px; background: radial-gradient(circle, #6d1a11 0 21px, #dcb566 21.5px 23px, #0000 23.5px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23dcb566' stroke-opacity='.4'%3E%3Cpath d='M8 0l8 8-8 8-8-8zM8 4l4 4-4 4-4-4z'/%3E%3C/svg%3E") center, linear-gradient(150deg, #a5301f, #64150d); }
+.cm-duel [data-part=lookList] .look-back.family { background: url("/chat-duel/looks/card-back-small.webp") center / 100% 100%; }
+
 /* 电脑上聊天和记录放在牌桌左边。群聊那一栏太窄时让出位置，牌桌不动。 */
 .cm-pane.gr-wide.duel-sided { grid-template-columns: minmax(0, 1fr) var(--duel-side) var(--guess-w); }
 .cm-pane.gr-wide.duel-cover { grid-template-columns: 0 minmax(0, 1fr) var(--guess-w); }
