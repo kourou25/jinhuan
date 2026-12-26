@@ -55,6 +55,24 @@ curl "$UPLOAD_URL" \
 - `kind`：普通图片 `image`、视频 `video`（`v`）、实况照片 `live`（`l`）、GIF `gif`（`g`）、文件 `file`（`f`）。
 - `w`、`h`：宽、高，单位为像素；没有尺寸信息时为 `null`。
 
+`url` 需要登录态，机器人通常拿不到。要读取附件字节，用推送 Token 请求：
+
+```bash
+curl "https://52dmeme.com/api/chat-bots/<安装编号>/events/<event_id>/media/<序号>" \
+  -H "Authorization: Bearer $PUSH_TOKEN" -o attachment
+```
+
+`序号` 从 0 开始，与 `media` 数组顺序一致。只返回 PNG、JPEG、WebP 静态图片；视频、实况、GIF 和文件返回 415。事件须属于本安装、在一小时内创建，源消息未删除也未编辑，否则返回 404。
+
+指令文字里提到群成员（按昵称或外号识别，规则与群生图空间的人物画像相同）时，回调另带 `personas` 数组；没有提到或者是匿名群、`chat` 对话时不含该字段。`personas` 和画像图接口不受群生图空间开关 `IMAGE_SPACE_ENABLED` 影响，群成员没填画像时也会按昵称识别并提供头像。每项包括 `user_id`、命中的名字 `name`、昵称 `display`、本人填写的长相 `look` 和特点 `memory`（未填为空串），以及 `has_image`。`has_image` 为 `true` 时可取画像图，优先本人上传的形象图，其次头像：
+
+```bash
+curl "https://52dmeme.com/api/chat-bots/<安装编号>/events/<event_id>/personas/<user_id>/image" \
+  -H "Authorization: Bearer $PUSH_TOKEN" -o persona
+```
+
+只能取到这条指令提到的成员，其他成员返回 404。
+
 想接入对话时，给自己的回调登记「聊天身份名」。每群可以有多个身份。群友发送 `@机器人 你好` 或 `/chat 你好` 时，选中的回调收到同样的 `type: "chat.command"`，其中 `command: "chat"`、`args: "你好"`，并附上 `chat_name` 和 `conversation_id`。接收端以 `conversation_id` 保存上下文。重新选择身份会签发新的会话编号。
 
 只有一个可用身份时自动选用。有多个且群友还没有选过时，群里先列出身份，发送 `/chat 选择 身份名` 后会继续处理刚才的消息。选择按群和用户保存。发送 `@机器人 切换身份` 或 `/chat 切换身份` 可以重新选择。只有艾特且没有正文时不触发。

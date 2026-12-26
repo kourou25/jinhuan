@@ -4,6 +4,7 @@ import { now } from '../lib/time'
 import { CHAT_HISTORY_FLOOR } from './chat-access'
 import { isAnonGroup, messagePeople, publicCtx } from './anon-identity'
 import type { Media } from './content-media'
+import { listPersonas, matchPersonas, personaHasImage } from './image-space-personas'
 
 const MAX_ATTEMPTS = 5
 const RETENTION = 7 * 86400
@@ -268,6 +269,19 @@ function deliveryMedia(event: Delivery) {
   }))
 }
 
+// 指令里提到的群成员画像，识别规则与网页生图空间一致，但不受生图空间开关影响。
+// 匿名群和对话指令不带，避免传出真实身份。只给文字和有没有图，图片要用机器人凭证从 events/{事件}/personas/{用户}/image 取。
+async function deliveryPersonas(env: Env, event: Delivery) {
+  if (event.command === 'chat' || isAnonGroup(event.group_id) || !event.args) return []
+  const db = env.DB
+  try {
+    return matchPersonas(await listPersonas(db, event.group_id), event.args).map(({ row, name }) => ({
+      user_id: row.user_id, name, display: row.display, look: row.look, memory: row.memory,
+      has_image: personaHasImage(row),
+    }))
+  } catch { return [] } // 画像只是辅助信息，读取失败不影响指令投递。
+}
+
 export async function deliverBotEvent(env: Env, id: string) {
   const { DB: db, CHAT_BOT_WEBHOOK_KEY: key } = env
   if (!key) return
@@ -309,12 +323,14 @@ export async function deliverBotEvent(env: Env, id: string) {
         event.sender_id = Number(p?.id ?? -1); event.sender_username = String(p?.username ?? '鱼友')
       }
       const media = deliveryMedia(event)
+      const personas = await deliveryPersonas(env, event)
       const payload = JSON.stringify({
         type: 'chat.command', event_id: id, installation_id: event.installation_id,
         group_id: event.group_id, message_id: event.message_id,
         bot_username: event.username, sender_id: event.sender_id, sender_username: event.sender_username,
         command: event.command, args: event.args, created_at: event.created_at,
         ...(media.length ? { media } : {}),
+        ...(personas.length ? { personas } : {}),
         ...(event.command==='chat' ? {
           chat_name:event.chat_name, conversation_id:event.chat_session_id, end_requested:!!event.chat_end_requested,
           round_limit:event.round_limit, closing_mode:event.chat_end_mode,

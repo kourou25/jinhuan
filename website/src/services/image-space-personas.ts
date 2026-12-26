@@ -232,15 +232,25 @@ export async function personaImages(c: C, matches: ReturnType<typeof matchPerson
 }
 
 async function personaImageBytes(c: C, row: PersonaRow): Promise<Uint8Array | null> {
+  return personaImageFrom(c.env.BUCKET, c.env.PUBLIC_LINK_FETCH, new URL(c.req.url).host, row)
+}
+
+/** 与 personaImageBytes 相同的取图顺序，只依赖存储与抓取，供机器人回调这类没有请求上下文的场景使用。 */
+export async function personaImageFrom(bucket: R2Bucket, linkFetch: C['env']['PUBLIC_LINK_FETCH'], host: string,
+  row: Pick<PersonaRow, 'reference_key' | 'avatar'>): Promise<Uint8Array | null> {
   const key = row.reference_key && REFERENCE_KEY.test(row.reference_key) ? row.reference_key : avatarKey(row.avatar)
   if (key) {
-    const object = await c.env.BUCKET.get(key)
+    const object = await bucket.get(key)
     // 不同存储实现返回的对象不一定有 arrayBuffer()，统一从流里读。
     return object ? new Uint8Array(await new Response(object.body).arrayBuffer()) : null
   }
   // 外链头像走站内已有的受控抓取：只连公网地址、限时、限大小、校验真实格式。失败就只用文字描述。
   const url = externalAvatar(row.avatar)
   if (!url) return null
-  const fetched = await fetchWebLinkCover(url, c.env.PUBLIC_LINK_FETCH, new URL(c.req.url).host).catch(() => null)
+  const fetched = await fetchWebLinkCover(url, linkFetch, host).catch(() => null)
   return fetched?.bytes ?? null
 }
+
+/** 判断画像是否有可用的图片来源（专用形象图、站内头像或外链头像），不读取图片。 */
+export const personaHasImage = (row: Pick<PersonaRow, 'reference_key' | 'avatar'>) =>
+  !!(row.reference_key && REFERENCE_KEY.test(row.reference_key)) || !!avatarKey(row.avatar) || !!externalAvatar(row.avatar)
