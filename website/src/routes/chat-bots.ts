@@ -14,7 +14,6 @@ import { cleanMedia, sniffImage, sniffVideo } from '../services/media-format'
 import { commitUploadContent, storeUpload } from '../services/upload-operations'
 import { listPersonas, matchPersonas, personaImageFrom } from '../services/image-space-personas'
 import { sanitizeDirectImage } from '../services/image-space-image'
-import { imageSpaceEnabled } from '../services/image-space'
 import { cleanDeco, decoOf } from '../shared/deco'
 
 export const chatBots = new Hono<Ctx>()
@@ -409,7 +408,7 @@ chatBots.get(nativePath + '/events/:event/media/:index', async c => {
 chatBots.get(nativePath + '/events/:event/personas/:user/image', async c => {
   const source = await botEventSource(c)
   const userId = Number(c.req.param('user'))
-  if (!imageSpaceEnabled(c.env) || source.command === 'chat' || isAnonGroup(source.group_id) || !Number.isSafeInteger(userId)) fail(404, '画像不存在')
+  if (source.command === 'chat' || isAnonGroup(source.group_id) || !Number.isSafeInteger(userId)) fail(404, '画像不存在')
   // 重新在指令里认人，确保机器人只能取到这条指令提到的成员。
   const hit = matchPersonas(await listPersonas(c.env.DB, source.group_id), source.args).find(m => m.row.user_id === userId)
   if (!hit) fail(404, '画像不存在')

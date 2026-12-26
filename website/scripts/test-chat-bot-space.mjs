@@ -20,8 +20,7 @@ const key = 'chat-bot-space-local-fixture'
 const GID = 8
 mkdirSync(join(root, 'data/db'), { recursive: true })
 mkdirSync(join(root, 'config'))
-const imageSpaceOff = process.env.TEST_IMAGE_SPACE_OFF === '1'
-writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nRATE_LIMIT=off\nMAIN_ACTIVATION=off\nCHAT_BOT_WEBHOOK_KEY=bot-space-webhook-fixture\nCHAT_REALTIME_GROUPS=${GID}\nIMAGE_SPACE_ENABLED=${imageSpaceOff ? 0 : 1}\n`, { mode: 0o600 })
+writeFileSync(join(root, 'config/.env'), `DEV_LOGIN_KEY=${key}\nRATE_LIMIT=off\nMAIN_ACTIVATION=off\nCHAT_BOT_WEBHOOK_KEY=bot-space-webhook-fixture\nCHAT_REALTIME_GROUPS=${GID}\n`, { mode: 0o600 })
 const db = new DatabaseSync(join(root, 'data/db/meme-hall.sqlite'))
 const freePort = async () => {
   const listener = createServer().listen(0, '127.0.0.1')
@@ -177,7 +176,7 @@ try {
   assert.equal((await botGet(`/events/00000000-0000-4000-8000-000000000000/media/0`)).status, 404, 'unknown event')
 
   // 指令提到群成员时，回调带上站点画像；机器人只能取这条指令提到的人的图。
-  // 人物画像随群生图空间开关开放：TEST_IMAGE_SPACE_OFF=1 时验证关闭状态。
+  // 测试服务关闭了群生图空间（未设 IMAGE_SPACE_ENABLED），画像和头像仍然可用。
   db.prepare(`INSERT INTO image_member_personas(group_id,user_id,aliases,look,memory,created_at,updated_at)
     VALUES(?,?,?,?,?,unixepoch(),unixepoch())`).run(GID, helper.id, JSON.stringify(['小助手']), '圆脸，戴黑框眼镜', '爱喝奶茶')
   const avatarKey = 'a/2026/12/' + 'ab'.repeat(12) + '.webp'
@@ -186,22 +185,26 @@ try {
   db.prepare('UPDATE users SET avatar=? WHERE id=?').run('/img/' + avatarKey, helper.id)
   const named = await send(member, '/ping 画小助手在摸鱼')
   const namedPayload = await callbackFor(named.id)
-  const portraitPath = `/events/${namedPayload.event_id}/personas/${helper.id}/image`
   assert.equal(pingPayload.personas, undefined, 'no personas when nobody is named')
-  if (imageSpaceOff) {
-    assert.equal(namedPayload.personas, undefined, 'personas stay hidden while the image space is paused')
-    assert.equal((await botGet(portraitPath)).status, 404, 'persona image is unavailable while paused')
-  } else {
-    const helperDisplay = db.prepare('SELECT COALESCE(nick,name,username) AS display FROM users WHERE id=?').get(helper.id).display
-    assert.deepEqual(namedPayload.personas, [{ user_id: helper.id, name: '小助手', display: helperDisplay,
-      look: '圆脸，戴黑框眼镜', memory: '爱喝奶茶', has_image: true }])
-    const portrait = await botGet(portraitPath)
-    assert.equal(portrait.status, 200, await portrait.clone().text())
-    assert.equal(portrait.headers.get('content-type'), 'image/webp')
-    assert.ok((await portrait.arrayBuffer()).byteLength > 0, 'avatar falls back as the persona image')
-    assert.equal((await botGet(`/events/${namedPayload.event_id}/personas/${other.id}/image`)).status, 404, 'member not named in this command')
-    assert.equal((await botGet(`/events/${pingPayload.event_id}/personas/${helper.id}/image`)).status, 404, 'member named in another command')
-  }
+  const helperDisplay = db.prepare('SELECT COALESCE(nick,name,username) AS display FROM users WHERE id=?').get(helper.id).display
+  assert.deepEqual(namedPayload.personas, [{ user_id: helper.id, name: '小助手', display: helperDisplay,
+    look: '圆脸，戴黑框眼镜', memory: '爱喝奶茶', has_image: true }])
+  const portrait = await botGet(`/events/${namedPayload.event_id}/personas/${helper.id}/image`)
+  assert.equal(portrait.status, 200, await portrait.clone().text())
+  assert.equal(portrait.headers.get('content-type'), 'image/webp')
+  assert.ok((await portrait.arrayBuffer()).byteLength > 0, 'avatar falls back as the persona image')
+  assert.equal((await botGet(`/events/${namedPayload.event_id}/personas/${other.id}/image`)).status, 404, 'member not named in this command')
+  assert.equal((await botGet(`/events/${pingPayload.event_id}/personas/${helper.id}/image`)).status, 404, 'member named in another command')
+
+  // 没填过画像的群友：按昵称识别，只带头像。
+  const otherAvatarKey = 'a/2026/12/' + 'cd'.repeat(12) + '.webp'
+  writeFileSync(join(root, 'data/storage', otherAvatarKey), fixtureBytes)
+  db.prepare("UPDATE users SET nick='阿呆',avatar=? WHERE id=?").run('/img/' + otherAvatarKey, other.id)
+  const byNick = await callbackFor((await send(member, '/ping 把阿呆画成猫')).id)
+  assert.deepEqual(byNick.personas, [{ user_id: other.id, name: '阿呆', display: '阿呆', look: '', memory: '', has_image: true }])
+  const plainAvatar = await botGet(`/events/${byNick.event_id}/personas/${other.id}/image`)
+  assert.equal(plainAvatar.status, 200, await plainAvatar.clone().text())
+  assert.equal(plainAvatar.headers.get('content-type'), 'image/webp')
 
   const reply = await botPush({ text: 'pong', reply_to: ping.id })
   list = await main(other)

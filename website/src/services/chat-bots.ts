@@ -5,7 +5,6 @@ import { CHAT_HISTORY_FLOOR } from './chat-access'
 import { isAnonGroup, messagePeople, publicCtx } from './anon-identity'
 import type { Media } from './content-media'
 import { listPersonas, matchPersonas, personaHasImage } from './image-space-personas'
-import { imageSpaceEnabled } from './image-space'
 
 const MAX_ATTEMPTS = 5
 const RETENTION = 7 * 86400
@@ -270,10 +269,10 @@ function deliveryMedia(event: Delivery) {
   }))
 }
 
-// 指令里提到的群成员画像，规则与网页生图空间一致。匿名群和对话指令不带，避免传出真实身份。
-// 人物画像随群生图空间开关一起开放；只给文字和有没有图，图片要用机器人凭证从 events/{事件}/personas/{用户}/image 取。
+// 指令里提到的群成员画像，识别规则与网页生图空间一致，但不受生图空间开关影响。
+// 匿名群和对话指令不带，避免传出真实身份。只给文字和有没有图，图片要用机器人凭证从 events/{事件}/personas/{用户}/image 取。
 async function deliveryPersonas(env: Env, event: Delivery) {
-  if (!imageSpaceEnabled(env) || event.command === 'chat' || isAnonGroup(event.group_id) || !event.args) return []
+  if (event.command === 'chat' || isAnonGroup(event.group_id) || !event.args) return []
   const db = env.DB
   try {
     return matchPersonas(await listPersonas(db, event.group_id), event.args).map(({ row, name }) => ({

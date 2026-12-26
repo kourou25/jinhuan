@@ -64,7 +64,7 @@ curl "https://52dmeme.com/api/chat-bots/<安装编号>/events/<event_id>/media/<
 
 `序号` 从 0 开始，与 `media` 数组顺序一致。只返回 PNG、JPEG、WebP 静态图片；视频、实况、GIF 和文件返回 415。事件须属于本安装、在一小时内创建，源消息未删除也未编辑，否则返回 404。
 
-指令文字里提到群成员（按昵称或外号识别，规则与群生图空间的人物画像相同）时，回调另带 `personas` 数组；没有提到或者是匿名群、`chat` 对话时不含该字段。人物画像随群生图空间开放：`IMAGE_SPACE_ENABLED` 不为 `1` 时不带 `personas`，画像图接口返回 404，附件接口不受影响。每项包括 `user_id`、命中的名字 `name`、昵称 `display`、本人填写的长相 `look` 和特点 `memory`（未填为空串），以及 `has_image`。`has_image` 为 `true` 时可取画像图，优先本人上传的形象图，其次头像：
+指令文字里提到群成员（按昵称或外号识别，规则与群生图空间的人物画像相同）时，回调另带 `personas` 数组；没有提到或者是匿名群、`chat` 对话时不含该字段。`personas` 和画像图接口不受群生图空间开关 `IMAGE_SPACE_ENABLED` 影响，群成员没填画像时也会按昵称识别并提供头像。每项包括 `user_id`、命中的名字 `name`、昵称 `display`、本人填写的长相 `look` 和特点 `memory`（未填为空串），以及 `has_image`。`has_image` 为 `true` 时可取画像图，优先本人上传的形象图，其次头像：
 
 ```bash
 curl "https://52dmeme.com/api/chat-bots/<安装编号>/events/<event_id>/personas/<user_id>/image" \
