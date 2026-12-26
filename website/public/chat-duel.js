@@ -2819,6 +2819,9 @@ export function createDuelPanel({
     const ready = cards.length >= Math.max(1, min) && cards.length <= max && (picked.includes(card) || (min === max && cards.length === max))
     return { cards, ready }
   }
+  function overChatColumn(x, y) {
+    return panel.classList.contains('sideways') && y <= drag.floor && x >= el('slot').getBoundingClientRect().left
+  }
   function zoneAt(x, y) {
     const area = el('zones').getBoundingClientRect()
     if (x < area.left - 30 || x > area.right + 30 || y > drag.floor + 26) return null
@@ -2829,6 +2832,8 @@ export function createDuelPanel({
     const best = (list) => list.reduce((a, z) => (!a || gap(z) < gap(a) ? z : a), null)
     const side = best(drag.zones.filter((z) => z.near))
     if (side && gap(side) <= 10) return side
+    // 右栏只接受明确的转换、重铸等操作，不能就近选中左栏的对手。
+    if (overChatColumn(x, y)) return null
     return y > drag.floor ? null : best(drag.zones.filter((z) => !z.near))
   }
   // 牌会挡住选框里的字，松手会怎样写在提示行里。
@@ -2942,7 +2947,7 @@ export function createDuelPanel({
       foretell()
       dwell(event)
     } else if (over && Math.hypot(event.clientX - drag.rest.x, event.clientY - drag.rest.y) > 8) dwell(event)
-    if (!drag.zone) reorder(event.clientX)
+    if (!drag.zone && !(drag.zones && overChatColumn(event.clientX, event.clientY))) reorder(event.clientX)
     for (const z of drag.zones || []) z.item.classList.toggle('over', z === drag.zone)
   }
   // 收起拖拽状态。keep 表示牌已经打出，不用飞回手里。
@@ -2986,7 +2991,9 @@ export function createDuelPanel({
     if (!drag || event.pointerId !== drag.id) return
     if (!drag.ghost) return void (drag = null)
     const { card, at, x, y, reason, zone, picked, first } = drag
-    const out = event.type === 'pointerup' && !!zone
+    // 触屏快速松手时，最后一个移动事件可能还停留在左栏。
+    const out = event.type === 'pointerup' && !!zone &&
+      (!panel.classList.contains('sideways') || zoneAt(event.clientX, event.clientY) === zone)
     const spot = { x: at.x + event.clientX - x, y: at.y + event.clientY - y }
     const now = out && blocked(card)
     if (!out || reason || now) {
