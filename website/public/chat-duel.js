@@ -2788,7 +2788,9 @@ export function createDuelPanel({
       const word = pending ? (pending.respond ? '打出' : pending.max > 1 ? '选中' : pending.verb) : selected ? '使用' : '重铸'
       const name = names[pending || !selected ? card.name : selected.name]
       const y = Math.min(top.y + top.h + 6, bar - 110)
-      zones.push(zone('go', { x: outer.width * 0.1, y, w: outer.width * 0.8, h: Math.max(96, bar - y - 8) }, stack
+      // 横屏时右边是聊天，框只画在牌桌这一半。
+      const across = panel.classList.contains('sideways') ? rect(el('slot')).x : outer.width
+      zones.push(zone('go', { x: across * 0.1, y, w: across * 0.8, h: Math.max(96, bar - y - 8) }, stack
         ? [node('b', stack.ready ? pending.verb + ' ' + n + ' 张' : '选中'), node('small', stack.ready ? '松手生效' : n < pending.min ? '还差 ' + (pending.min - n) + ' 张' : '选好后拖任意一张，整叠一起' + pending.verb)]
         : [node('b', word + '【' + name + '】'), node('small', !pending && !selected ? '弃掉它，再摸一张牌' : '松手生效')]))
     }
@@ -3494,6 +3496,8 @@ export function createDuelPanel({
     if (!held) {
       panel.classList.toggle('mid', height <= 800)
       panel.classList.toggle('tiny', height <= 600)
+      // 手机横屏：对手和牌桌在左，聊天在右，自己和手牌排在底下一行。
+      panel.classList.toggle('sideways', height <= 500 && width >= 560)
       const short = panel.classList.contains('short')
       if (panel.classList.toggle('short', height <= 780) !== short && room) render()
       panel.style.setProperty('--dock', Math.max(74, Math.min(168, height * 0.17)) + 'px')

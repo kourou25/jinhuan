@@ -3728,6 +3728,41 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel .duel-head [data-part=sideOpen].fresh { color: #ffd98a; font-weight: 700; }
 .cm-duel .duel-head [data-part=sideOpen][aria-expanded=true] { color: #f3dfae; background: #ffffff14; }
 
+/* 打牌时手牌在屏幕底部，提示改到顶上。手机上靠左，让开右上角的 ♪ 和菜单。 */
+body:has(.cm-duel:not([hidden], .in-lobby, .duel-side)) > .toast { top: calc(env(safe-area-inset-top) + 5px); bottom: auto; }
+@media (max-width: 640px), (max-height: 500px) {
+  body:has(.cm-duel:not([hidden], .in-lobby, .duel-side)) > .toast { left: calc(env(safe-area-inset-left) + 8px); max-width: calc(100vw - 150px); padding: 6px 14px; translate: 50% 0; font-size: 13px; }
+}
+
+/* 手机横屏：只有三百多像素高，上下叠不下，改成左右两栏，最下面一行是自己、手牌和结束按钮。 */
+.cm-duel.sideways { --right: clamp(180px, 29%, 270px); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.cm-duel.sideways .duel-head { min-height: 38px; padding-block: 0; }
+.cm-duel.sideways .duel-body { position: relative; display: grid; grid-template: minmax(0, 1fr) auto auto 107px / 168px minmax(0, 1fr) clamp(96px, 18%, 170px) calc(var(--right) - 118px) 118px; overflow: hidden; }
+.cm-duel.sideways.in-lobby .duel-body { display: none; }
+.cm-duel.sideways :is(.duel-table, .duel-mine, .duel-bar) { display: contents; }
+.cm-duel.sideways [data-part=roster], .cm-duel.sideways.crowd.short [data-part=roster] { grid-area: 1 / 1 / 2 / 3; display: flex; direction: ltr; gap: 0; min-width: 0; padding: 6px 0 0 6px; }
+.cm-duel.sideways.crowd [data-part=roster] button, .cm-duel.sideways [data-part=roster][data-count] button:is(:first-child, :last-child) { margin-top: 0; padding-top: 6px; }
+.cm-duel.sideways .duel-centre { grid-area: 1 / 3 / 2 / 4; justify-content: flex-start; min-width: 0; min-height: 0; padding-top: 18px; }
+.cm-duel.sideways.crowd.short [data-part=roster] .seat-face { width: min(100% - 8px, 64px); }
+.cm-duel.sideways [data-part=stage], .cm-duel.sideways.crowd.short [data-part=stage] { scale: .66; margin-block: -27px; }
+.cm-duel.sideways .duel-tray { grid-area: 2 / 1 / 3 / 4; position: static; min-height: 0; padding-bottom: 5px; }
+.cm-duel.sideways [data-part=slot], .cm-duel.sideways.short:has(.people) [data-part=slot]:not(:has(.open)) { grid-area: 1 / 4 / 3 / 6; display: block; min-height: 0; margin: 4px 8px var(--under, 6px) 0; }
+.cm-duel.sideways:has([data-part=coach]:not([hidden])) { --under: 82px; }
+/* 聊天已经有自己的一栏，不用再往上拉。 */
+.cm-duel.sideways [data-part=grip], .cm-duel.sideways [data-part=at] { display: none; }
+.cm-duel.sideways [data-part=log].open { height: 100%; bottom: 0; }
+.cm-duel.sideways .cm-compose textarea::placeholder { white-space: nowrap; }
+/* 教学提示和助手都放右栏，不挡对手，也不挡桌面。 */
+.cm-duel.sideways [data-part=tip] { left: auto; right: 8px; top: 4px; bottom: auto; width: calc(var(--right) - 8px); margin: 0; align-items: flex-end; font-size: 12px; }
+.cm-duel.sideways [data-part=coach] { position: absolute; right: 8px; bottom: 127px; width: calc(var(--right) - 8px); height: 72px; overflow-y: auto; }
+.cm-duel.sideways [data-part=timer] { grid-area: 3 / 1 / 4 / 6; }
+.cm-duel.sideways [data-part=me] { grid-area: 4 / 1 / 5 / 2; align-self: center; padding: 0 0 26px 12px; }
+.cm-duel.sideways [data-part=worn] { grid-area: 4 / 1 / 5 / 2; align-self: end; flex-wrap: nowrap; gap: 3px; padding: 0 0 5px 10px; z-index: 1; overflow-x: auto; scrollbar-width: none; }
+.cm-duel.sideways [data-part=worn] .gear:not(.cm-ibtn) { flex: none; gap: 2px; min-height: 24px; padding: 0 4px; font-size: 12px; }
+.cm-duel.sideways [data-part=worn] .gear small { display: none; }
+.cm-duel.sideways [data-part=hand], .cm-duel.sideways [data-part=hand].many { grid-area: 4 / 2 / 5 / 5; min-width: 0; height: 107px; padding: 5px 6px 0; }
+.cm-duel.sideways .duel-bar > button:not(.cm-ibtn) { grid-area: 4 / 5 / 5 / 6; place-self: center; min-width: 0; width: 106px; height: 46px; }
+
 /* 快捷回应。 */
 .cm-duel .cm-compose [data-part=quick]:not(.cm-ibtn) { flex: none; min-width: 48px; min-height: 34px; padding: 0 10px; border-radius: 17px; background: #c9a35a2b; color: #f3dfae; font-size: 13px; white-space: nowrap; }
 .cm-duel .cm-compose [data-part=quick]:disabled { opacity: .55; }
