@@ -1,0 +1,72 @@
+/* 箭头与小手是原生 PNG 光标，小猫用透明 WebP 逐帧播放，两个图层均不接管鼠标事件。 */
+@media (any-pointer:fine) and (forced-colors:none) {
+  :root:not(.bossing) [data-shiratori-point="arrow"] { cursor:url('/shiratori-arrow-v1.png') 1 1, auto }
+  :root:not(.bossing) [data-shiratori-point="link"] { cursor:url('/shiratori-paw-v1.png') 8 1, pointer }
+}
+.shiratori-art {
+  display:inline-block; width:68px; aspect-ratio:1; flex:none; vertical-align:middle;
+  pointer-events:none !important; user-select:none; -webkit-user-select:none;
+  filter:drop-shadow(0 1px 0 #fff) drop-shadow(0 1px 2px #18214140);
+}
+.shiratori-art.sc-pointer {
+  position:fixed; top:0; left:0; width:40px; z-index:2147483646;
+  margin:0; padding:0; will-change:transform;
+  filter:drop-shadow(0 0 1px #fff) drop-shadow(0 1px 1px #131b3355);
+}
+.shiratori-art[hidden], .bossing .sc-pointer { display:none !important }
+.shiratori-art::before {
+  content:""; display:block; width:100%; height:100%; pointer-events:none;
+  background:url('/shiratori-poses-v1.webp') no-repeat 0 0 / 400% 400%;
+}
+.shiratori-art[data-facing="right"]::before { transform:scaleX(-1) }
+/* 4 × 4 原画。背景定位用剩余宽高的三等分，每次切换一整格，不对帧间做插值。 */
+.shiratori-art[data-pose="idle"]::before { animation:shira-blink 3.8s step-end infinite }
+.shiratori-art[data-pose="run"]::before { background-position:0 33.333333%; animation:shira-run .36s steps(3,end) infinite }
+.shiratori-art[data-pose="hover"]::before { background-position:66.666667% 0 }
+.shiratori-art[data-pose="left"]::before { background-position:0 66.666667% }
+.shiratori-art[data-pose="right"]::before { background-position:33.333333% 66.666667% }
+.shiratori-art[data-pose="both"]::before { background-position:66.666667% 66.666667% }
+.shiratori-art:is([data-pose="left"],[data-pose="right"],[data-pose="both"])::before { animation:shira-tap .34s step-end both }
+.shiratori-art[data-pose="up"]::before { background-position:0 100% }
+.shiratori-art[data-pose="down"]::before { background-position:33.333333% 100% }
+.shiratori-art[data-pose="nap"]::before { background-position:100% 0; animation:shira-nap 2.8s .85s step-end infinite,shira-yawn .85s step-end }
+.shiratori-art.sc-pointer[data-pose="nap"] { opacity:.76 }
+.shiratori-art[data-pose="demo"]::before { background-position:66.666667% 0; animation:shira-demo 8s step-end infinite }
+@keyframes shira-demo {
+  0%,90% { background-position:66.666667% 0 }
+  26% { background-position:0 0 }
+  45% { background-position:33.333333% 0 }
+  48% { background-position:0 0 }
+  72% { background-position:66.666667% 66.666667% }
+  78% { background-position:100% 66.666667% }
+}
+@keyframes shira-blink { 0%,93% {background-position:0 0} 89% {background-position:33.333333% 0} }
+@keyframes shira-run { 0% {background-position:0 33.333333%} 75%,100% {background-position:100% 33.333333%} }
+@keyframes shira-tap { 72%,100% {background-position:100% 66.666667%} }
+@keyframes shira-yawn { 0%,100% {background-position:66.666667% 100%} }
+@keyframes shira-nap { 0% {background-position:100% 0} 50% {background-position:100% 100%} }
+.shiratori-setting {
+  display:flex; gap:14px; align-items:center; padding:14px 16px; margin-top:16px;
+  background:linear-gradient(110deg,#a4beff24,#98e9d518),var(--surface,#fff);
+  border:1px solid var(--line,#dce2df); border-radius:14px; cursor:pointer;
+}
+.shiratori-setting .sc-desc { flex:1; min-width:0; display:grid; gap:3px; font-size:15px }
+.shiratori-setting small { font-size:12px; line-height:1.5; color:var(--text-2,#516259) }
+.shiratori-setting .sc-status { color:var(--primary,#186448) }
+.shiratori-setting input { appearance:none; width:42px; height:24px; padding:3px; border:none; margin:0; border-radius:16px; background:#879491; flex:none; cursor:pointer }
+.shiratori-setting input::before { content:"";display:block;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0002;transition:transform .16s ease-out }
+.shiratori-setting input:checked { background:var(--primary,#186448) }
+.shiratori-setting input:checked::before { transform:translateX(18px) }
+.shiratori-setting input:disabled { opacity:.55 }
+@media (max-width:480px) {
+  .shiratori-setting { gap:9px; padding:12px }
+  .shiratori-setting .shiratori-art { width:48px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .shiratori-art::before, .shiratori-setting input::before { animation:none !important;transition:none !important }
+}
+@media (forced-colors:active) {
+  .shiratori-setting input { appearance:auto }
+  .shiratori-setting input::before { display:none }
+}
+@media print { .sc-pointer {display:none !important} }

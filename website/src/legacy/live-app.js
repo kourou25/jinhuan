@@ -10354,8 +10354,7 @@ app.get("/api/me", async (c) => {
 			notif_prefs: notifPrefs(u),
 			nick: u.nick ?? null,
 			bio: u.bio ?? null,
-			deco: decoOf(u.deco),
-			deco_random: decoRandomOf(u.deco),
+			...profileDeco(u.deco),
 			role: u.role ?? null,
 			owner: isOwner(c, u),
 			cosmetic_access: isOwner(c, u) ? "all" : null,
@@ -10378,14 +10377,15 @@ app.get("/api/me", async (c) => {
 		min_post_trust_level: intIn(c.env.MIN_POST_TRUST_LEVEL, 0, 4, 1)
 	});
 });
-// 随机装扮的设置放在 users.deco 的 rnd 字段里：decoOf 不认识它，所以只有本人能读到
-const decoRandomOf = (raw) => {
-	if (!raw || typeof raw !== "string") return null;
-	try {
-		return cleanDecoRandom(JSON.parse(raw).rnd);
-	} catch {
-		return null;
-	}
+// 仅本人资料接口读取私有设置。公开资料和聊天仍由 decoOf 过滤。
+const profileDeco = (raw) => {
+	let prefs;
+	try { prefs = JSON.parse(raw); } catch {}
+	return {
+		deco: decoOf(raw),
+		deco_random: cleanDecoRandom(prefs?.rnd),
+		shiratori_cursor: prefs?.cursor_off !== 1
+	};
 };
 app.patch("/api/me/profile", async (c) => {
 	const u = needUser(c);
@@ -10399,6 +10399,9 @@ app.patch("/api/me/profile", async (c) => {
 	let personal = null;
 	let guess = null;
 	let communityBubble = null;
+	const savedDeco = "CASE WHEN json_valid(users.deco) AND json_type(users.deco)='object' THEN users.deco ELSE '{}' END";
+	let expression = savedDeco;
+	if (b.shiratori_cursor !== void 0 && typeof b.shiratori_cursor !== "boolean") fail(400, "白鸟鼠标开关必须是布尔值");
 	if (b.deco !== void 0) {
 		const d = cleanDeco(b.deco);
 		communityBubble = d?.community?.bubble || null;
@@ -10440,7 +10443,7 @@ app.patch("/api/me/profile", async (c) => {
 			delete d.cg_motion;
 			delete d.cg_fire;
 		}
-		let expression = "?";
+		expression = "?";
 		args.push(JSON.stringify(d ?? {}));
 		if (raffle) {
 			const permanent = allCosmetics ? "5200" : titleLevelSql("users.id", "'" + raffle + "'"), trial = `SELECT level FROM title_trials WHERE user_id=users.id AND title='${raffle}' AND expires_at>${now()}`;
@@ -10460,16 +10463,18 @@ app.patch("/api/me/profile", async (c) => {
 			expression = `json_set(${expression}, '$.pt', ?)`;
 			args.push(personal);
 		}
-		// 保存装扮不动随机设置：把库里原有的 rnd 带过去（没有就不留这个字段）
-		if (b.deco_random === void 0) expression = `json_patch(${expression}, json_object('rnd', json(COALESCE(CASE WHEN json_valid(users.deco) THEN json_extract(users.deco,'$.rnd') END,'null'))))`;
-		sets.push(`deco = ${expression}`);
+		// 保存或重置装扮时，从当前数据库行保留私有设置，避免并发修改互相覆盖。
+		expression = `json_patch(${expression}, json_object('rnd', json_extract(${savedDeco}, '$.rnd'), 'cursor_off', json_extract(${savedDeco}, '$.cursor_off')))`;
 	}
 	if (b.deco_random !== void 0) {
 		const random = cleanDecoRandom(b.deco_random);
-		const base = b.deco !== void 0 ? sets.pop().slice("deco = ".length) : "CASE WHEN json_valid(users.deco) THEN users.deco ELSE '{}' END";
-		sets.push(random ? `deco = json_set(json_remove(${base},'$.rnd'),'$.rnd',json(?))` : `deco = json_remove(${base},'$.rnd')`);
+		expression = random ? `json_set(${expression}, '$.rnd', json(?))` : `json_remove(${expression}, '$.rnd')`;
 		if (random) args.push(JSON.stringify(random));
 	}
+	if (b.shiratori_cursor !== void 0) {
+		expression = b.shiratori_cursor ? `json_remove(${expression}, '$.cursor_off')` : `json_set(${expression}, '$.cursor_off', 1)`;
+	}
+	if (expression !== savedDeco) sets.push(`deco = ${expression}`);
 	if (b.nick !== void 0) {
 		const nick = String(b.nick ?? "").replace(/\s+/g, " ").trim().slice(0, 20);
 		sets.push("nick = ?", "name = ?");
@@ -10493,8 +10498,7 @@ app.patch("/api/me/profile", async (c) => {
 	return c.json({
 		ok: true,
 		...r,
-		deco: decoOf(r?.deco),
-		deco_random: decoRandomOf(r?.deco)
+		...profileDeco(r.deco)
 	});
 });
 app.get("/api/users/:username", async (c) => {

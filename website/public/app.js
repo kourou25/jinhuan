@@ -4993,6 +4993,7 @@ async function renderMe() {
     class:'me-service',...(action.href?{href:action.href,...(action.external?{target:'_blank',rel:'noopener'}:{})}:{type:'button',onclick:action.onclick})
   },icon(ic),h('span',null,h('strong',null,label),h('small',null,description)),icon(action.external?'ext':'chevR','i tiny'))
   const services=h('div',{class:'me-service-list'},
+    entry('白鸟鼠标与外观','鼠标动作、系统指针与深浅色','palette',{onclick:()=>meSettings('appearance')}),
     entry('账号安全','登录方式、绑定账号与安全设置','lock',{href:'/me/account'}),
     entry('52B 集卡包','查看已获得的角色卡片与卡包进度','sparkle',{onclick:e=>owner52CardsDialog(e.currentTarget)}),
     entry('友链与应用','管理群聊两侧的宣传图和链接','link',{href:'/chat?promo=friend'}),
@@ -5031,7 +5032,7 @@ async function renderMe() {
     if(key==='content')startContent()
   },sections:[
     {id:'content',label:'我的内容',keywords:'收藏 喜欢 回应 评论 发布 最近 看过 搜索 收藏夹',nodes:[tabs,h('div',{class:'me-tools'},h('h2',null,TABS.find(([k])=>k===tab)[1],' ',st.totalEl),h('span',{class:'grow'}),sf,sortSel),folderRow,st.feedback,st.list,st.moreBtn]},
-    {id:'account',label:'账号与服务',keywords:'安全 登录 绑定 邀请 设置 外观 退出',nodes:[services,h('div',{class:'me-session'},h('span',{class:'muted sm'},'当前登录：@'+u.username),logout)]},
+    {id:'account',label:'账号与服务',keywords:'安全 登录 绑定 邀请 设置 外观 白鸟 鼠标 指针 光标 动作 退出',nodes:[services,h('div',{class:'me-session'},h('span',{class:'muted sm'},'当前登录：@'+u.username),logout)]},
     {id:'admin',label:'管理工具',keywords:'AI 接入 模型 参数 公告 成员 用户 权限 限制 邀请码 生成',available:()=>!!(u.can_manage_ai||u.is_admin||u.owner),nodes:[administration]},
   ]})
   main.replaceChildren(h('div',{class:'me-page me-hub'},
@@ -16530,6 +16531,15 @@ function imageAiSettings() {
     h('div', { class: 'set-save' }, save, retry), status)
 }
 
+const loadShiratori = () => import('/shiratori-cursor.js?v=1')
+function appearanceSettings() {
+  const host = h('div')
+  loadShiratori().then(({cursorSetting}) => {
+    if (host.isConnected) host.replaceChildren(cursorSetting({ user:S.me, h, api, toast }))
+  }).catch(() => { host.textContent = '白鸟鼠标设置加载失败，请刷新后重试。' })
+  return h('section', { class:'set-sec' }, h('h3', null, '深浅色'), themeControl(), host)
+}
+
 function meSettings(section, initialTrial=null, initialDecoCategory, initialCommunitySkin) {
   const panel = openModalShell('me-settings', '设置')
   S.modal.kind = 'settings'
@@ -16585,7 +16595,7 @@ function meSettings(section, initialTrial=null, initialDecoCategory, initialComm
       } }, '保存资料')))],
     ['miniapp','小程序隐私','user',()=>{const host=h('section',{class:'set-sec'},h('p',{class:'muted'},'正在读取隐私设置…'));import('/miniapp-privacy.js?v=472f7fbf').then(({createMiniappPrivacySettings})=>{if(host.isConnected)host.replaceChildren(createMiniappPrivacySettings({h,api,toast}))}).catch(()=>{host.replaceChildren(h('p',null,'设置加载失败，请重新打开。'))});return host}],
     ['deco', '装扮', 'sparkle', () => decoEditor(initialTrial, initialDecoCategory, initialCommunitySkin)],
-    ['appearance', '外观', 'palette', () => h('section', { class: 'set-sec' }, h('h3', null, '深浅色'), themeControl())],
+    ['appearance', '外观', 'palette', appearanceSettings],
     ['ai', 'AI 小伙伴', 'sparkle', () => imageAiSettings()],
     ['badges', '徽章墙', 'trophy', () => h('section', { class: 'set-sec' }, h('h3', null, '徽章墙'),
       h('p', { class: 'muted sm' }, '每日徽章次日结算，可以反复拿，拿得越多等级越高；想佩戴哪个去「装扮」里选'),
@@ -17095,6 +17105,7 @@ async function bootApplication() {
     if(me.main_activation_required){location.replace('/activate');return}
     S.me = me.user
     if(!S.me){location.replace('/');return}
+    loadShiratori().then(({mountShiratori}) => mountShiratori(S.me)).catch(() => {})
     chatRealtime.syncUser()
     S.communityHubSync = me.community_hub_sync === true
     // 注册不满 30 天：只显示图廊、群聊、鱼鱼谷（服务端同样限制）
