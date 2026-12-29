@@ -3293,9 +3293,12 @@ export function createDuelPanel({
       item.setAttribute('aria-pressed', card === inspect || order >= 0)
       return item
     }))
+    const skillButton = (key) => withSkill(button(skills[key].name, () => submit({ id: room.playId, skill: key })), skillInfo.get(skills[key].name))
     // 同一张牌的其他用法。
     const ways = []
     if (myTurn && inspect) {
+      // 选了杀才发现距离不够时，仍可先开奇谋。提交技能会清掉选牌，不会打出这张牌。
+      if (canSkill(me_, 'qimou')) ways.push(skillButton('qimou'))
       for (const way of uses(me_, inspect))
         if (way.name !== selected?.name)
           ways.push(button(way.skill ? way.skill + ' · 当【' + names[way.name] + '】' : '当【' + names[way.name] + '】本身用', () => {
@@ -3325,7 +3328,7 @@ export function createDuelPanel({
     else if (pending?.extras) options.push(...pending.extras.map(([, label], i) => button(label, () => submit({ id: pending.id, extra: i }))))
     else if (myTurn && !inspect)
       for (const key of Object.keys(skills))
-        if (canSkill(me_, key)) options.push(withSkill(button(skills[key].name, () => submit({ id: room.playId, skill: key })), skillInfo.get(skills[key].name)))
+        if (canSkill(me_, key)) options.push(skillButton(key))
     if (pending?.kind === 'options') for (const option of options) option.classList.add('aim')
     el('targets').replaceChildren(...options)
     el('targets').classList.toggle('people', aiming)

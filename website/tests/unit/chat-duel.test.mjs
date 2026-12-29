@@ -402,6 +402,23 @@ const T = {
     },
     async 自动发动默认不问(){const[a,b]=await setup(['曹操','张飞','赵云']);labels=[];const s=C('s',7,'sha');await D.hurt(a,{source:b,card:D.make(b,[s])});eq([a.hand.length,labels.length],[1,0])},
     async 斗地主开局(){const[a,b,c]=await setup(['关羽','张飞','马超'],{mode:'landlord',role:'地主'});eq([a.identity,b.identity,c.identity,a.maxHp,b.maxHp],['地主','农民','农民',5,4]);eq([D.has(a,'飞扬'),D.has(a,'跋扈'),D.has(b,'跋扈'),D.shaLimit(a),D.shaLimit(c)],[true,true,false,2,1]);eq([D.hostility(b,c)<0,D.hostility(b,a)>0,D.hostility(a,c)>0],[true,true,true]);eq(D.view(1).players.map(p=>p.identity),['地主','农民','农民'],'身份公开');eq(D.view(null).mode,'landlord')},
+    async 斗地主魏延奇谋与狂骨(){
+      for(const role of ['地主','农民']){
+        const [a,b]=await setup(['魏延','张飞','赵云'],{mode:'landlord',role})
+        b.defense=C('s',5,'jueying')
+        const limit=role==='地主'?2:1
+        eq([D.distanceTo(a,b),D.shaLimit(a)],[2,limit])
+        script=[()=>null]
+        await D.skills.qimou.run(a)
+        eq(D.canSkill(a,'qimou'),true,'取消不消耗限定技')
+        script=[()=>1]
+        await D.skills.qimou.run(a)
+        eq([D.distanceTo(a,b),D.shaLimit(a),D.canSkill(a,'qimou')],[1,limit+1,false])
+        script=['heal']
+        await D.hurt(b,{source:a})
+        eq(a.hp,a.maxHp,'距离缩短后狂骨可以回血')
+      }
+    },
     async 斗地主点名当农民(){for(let i=0;i<6;i++){const[a]=await setup(['关羽','张飞','马超'],{mode:'landlord',role:'农民'});eq(a.identity,'农民')}},
     async 跋扈多摸飞扬弃判定区(){const[a]=await setup(['关羽','张飞','马超'],{mode:'landlord',role:'地主'});a.judge=[C('s',3,'lebu'),C('c',3,'bingliang')];a.hand=[C('s',2,'shan'),C('s',4,'shan'),C('h',4,'tao')];script=[P=>P.choices.slice(0,2)];const state=await D.begin(a);eq([state,a.judge.length,a.hand.length],['play',0,4],'留一张，跋扈一张，摸牌两张');eq(labels.some(l=>l.includes('飞扬')),true)},
     async 飞扬可以不发动(){const[a]=await setup(['关羽','张飞','马超'],{mode:'landlord',role:'地主'});a.judge=[C('c',3,'bingliang')];a.hand=[C('s',2,'shan'),C('s',4,'shan')];top(C('h',2,'shan'),C('s',9,'sha'));script=[()=>null];await D.begin(a);eq([a.judge.length,a.hand.length],[0,3],'兵粮生效不摸牌，只有跋扈的一张')},
