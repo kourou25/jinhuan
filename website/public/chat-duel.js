@@ -54,6 +54,8 @@ export function createDuelPanel({
   const seats = [myName, '阿七', '青团', '阿鹿', '云雀', '小满', '木木', '老猫']
   const panel = h('section', {
     class: 'cm-duel',
+    'data-scene': 'lake',
+    'data-back': 'family',
     hidden: true,
     'aria-label': '闺me 杀',
   })
@@ -151,7 +153,6 @@ export function createDuelPanel({
 <div class="duel-over"><button type="button" data-part="overAgain" class="primary">再来一局</button><button type="button" data-part="overHall">回大厅</button><button type="button" data-part="overLook">看看牌桌</button></div>
 </dialog>
 <dialog data-part="record" aria-label="战绩榜"><form method="dialog"><h3>战绩榜</h3><button style="margin-left:auto">关闭</button></form><p>两个以上群友一起打完的局才算。</p><div data-part="recordList"></div></dialog>
-<dialog data-part="looks" aria-label="外观"><form method="dialog"><h3>外观</h3><button style="margin-left:auto">关闭</button></form><p>只改你自己看到的样子，记在这台设备上。</p><div data-part="lookList"></div></dialog>
 <dialog data-part="sure"><p data-part="sureText"></p><div class="duel-over"><button type="button" data-part="sureYes" class="primary"></button><button type="button" data-part="sureNo">算了</button></div></dialog>
 <dialog data-part="guide">
 <button data-part="close">关闭</button>
@@ -232,8 +233,6 @@ export function createDuelPanel({
     panel.hidden = false
     opener.setAttribute('aria-expanded', 'true')
     layout()
-    dress('scene')
-    dress('back')
     observer.observe(pane)
     fullscreen.addEventListener('change', layout)
     animate(panel, [{ transform: 'translateX(24px)', opacity: 0 }, { transform: 'none', opacity: 1 }], 240)
@@ -722,36 +721,6 @@ export function createDuelPanel({
   let offline = false
   const recall = (key, fallback) => { try { return { ...fallback, ...JSON.parse(localStorage.getItem(key)) } } catch { return fallback } }
   const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)) } catch {} }
-  // ---- 外观：背景和卡背各选各的，只在自己屏幕上生效，记在本机。图选中后才下载，下好再换上。
-  const looks = {
-    scene: { title: '牌桌背景', list: { '': '青绿山水', lake: '枫湖灯影' } },
-    back: { title: '卡背', list: { '': '朱漆金线', family: '全家福' } },
-  }
-  const lookOf = (kind) => { const pick = recall('duel-look', {})[kind]; return pick && Object.hasOwn(looks[kind].list, pick) ? pick : '' }
-  const lookUrl = (kind) => '/chat-duel/looks/' + (kind === 'back' ? 'card-back-small' : panel.clientWidth > panel.clientHeight ? 'bg-wide' : 'bg-tall') + '.webp'
-  function dress(kind, tell) {
-    const pick = lookOf(kind)
-    const put = () => { for (const host of [panel, aside]) host.dataset[kind] = pick }
-    if (!pick || panel.dataset[kind] === pick) return put()
-    const pic = new Image()
-    pic.onload = () => lookOf(kind) === pick && put()
-    pic.onerror = () => tell && lookOf(kind) === pick && toast('图片没下载下来，先用原来的样子')
-    pic.src = lookUrl(kind)
-  }
-  function openLooks() {
-    el('lookList').replaceChildren(...Object.entries(looks).map(([kind, { title, list }]) => h('section', { role: 'group', 'aria-label': title }, node('h4', title),
-      ...Object.entries(list).map(([name, label]) => {
-        const item = button(label, () => {
-          store('duel-look', { ...recall('duel-look', {}), [kind]: name })
-          for (const other of item.parentNode.querySelectorAll('button')) other.setAttribute('aria-pressed', other === item)
-          dress(kind, true)
-        })
-        item.prepend(node('i', '', 'look-' + kind + ' ' + (name || 'plain')))
-        item.setAttribute('aria-pressed', lookOf(kind) === name)
-        return item
-      }))))
-    el('looks').showModal()
-  }
   // 玩法：身份场、混战、自由组队、三人斗地主。
   const modes = { identity: '身份场', melee: '混战', team: '组队', landlord: '斗D主' }
   const modeOf = (options) => (modes[options.mode] ? options.mode : options.identity === false ? 'melee' : 'identity')
@@ -876,7 +845,7 @@ export function createDuelPanel({
         offline && node('p', '这里还不能联机，先和电脑练练手。', 'hall-none'),
         back,
         h('div', { class: 'hall-solo' }, alone(false, 3, '三人混战', '一局几分钟，最适合上手'), alone(true, 5, '五人身份场', '主公、忠臣、反贼、内奸'), alone(false, 3, '三人斗D主', '一个地主打两个农民', 'landlord'))),
-      h('section', { class: 'duel-links' }, button('怎么玩', () => openGuide('rules')), button('武将图鉴', () => openGuide('heroes')), button('牌库图鉴', () => openGuide('cards')), button('外观', openLooks), !offline && button('战绩榜', openRecord)),
+      h('section', { class: 'duel-links' }, button('怎么玩', () => openGuide('rules')), button('武将图鉴', () => openGuide('heroes')), button('牌库图鉴', () => openGuide('cards')), !offline && button('战绩榜', openRecord)),
     ].filter(Boolean)
   }
   async function openRecord() {
@@ -1270,7 +1239,6 @@ export function createDuelPanel({
       void wake()
       tune()
     })
-    add('外观：换牌桌背景和卡背', openLooks)
     add('怎么玩', () => openGuide('rules'))
     if (link?.kind === 'solo') {
       add('电脑出牌：' + (quick.on ? '快' : '正常') + '，点一下切换', () => (quick.on = !quick.on))
@@ -3718,7 +3686,7 @@ export function createDuelPanel({
     if (event.timeStamp - pulledAt > 300 && !event.target.closest('button')) toggleLog(true)
   }
   // ---- 电脑上聊天和记录放在牌桌左边，不遮桌面。手机上仍是桌面下沿的小条。
-  const aside = h('aside', { class: 'cm-duel duel-side', hidden: true, 'aria-label': '牌局聊天和记录' })
+  const aside = h('aside', { class: 'cm-duel duel-side', 'data-scene': 'lake', hidden: true, 'aria-label': '牌局聊天和记录' })
   const sideHead = node('div', '', 'duel-head')
   const sideClose = button('', () => showSide(false))
   sideClose.className = 'cm-ibtn'
