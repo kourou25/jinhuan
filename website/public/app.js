@@ -9788,7 +9788,6 @@ function keepDraft(map, key, draft, release) {
 }
 // 一个群的消息区 + 输入框：站内群聊页、飞书伪装、LINUX DO 聊天抽屉共用，外观由各自的 CSS 决定
 function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsToggle } = {}) {
-  let divine, divineLoad
   const st = { first: 0, last: 0, more: true, busy: false, olderFailed: false, since: 0, items: [], unreadAt: null, stick: true, done: false,
     // 未读导航：total 最新楼层；readFloor / seenUpto 已看到的楼层和消息；markAfter 之后是「以下是新消息」；back 跳转来源；mentions 未看的 @我 / 回复我
     total: 0, readFloor: 0, seenUpto: 0, markAfter: null, markFloor: 0, markAt: 0, markReached: true, back: [], mentions: [], mentionsMore: false }
@@ -10433,7 +10432,6 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
     // 只保留本次入群以后的消息（移植自 kourou25/jinhuan#7）
     items = items.filter(m => m.created_at >= historySince && m.id >= historyFloor)
     noteActivity?.(items, where)
-    if (where === 'live' && items.length) divine?.changed()
     const last = st.last
     if (where === 'live' && advance && items.length) st.last = Math.max(last, ...items.map(m => m.id))
     items = items.filter((m) => !rows.has(m.id) && !(where === 'live' && m.id < st.first && m.id <= last))
@@ -11472,9 +11470,6 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
     if (replyWaitingForRecovery()) return
     const body = only || ta.value.trim()
     if (!body && !att.items.length) return
-    if (!only && body === '/神临' && !att.items.length && !st.editing) {
-      ta.value = ''; grow(); rememberTextDraft(); launchDivine(); return
-    }
     if (!requireLogin('聊天')) return
     // only 只来自「+1 复读」：和回复一样是对眼前这条消息的操作
     const repeat = !!only
@@ -11674,7 +11669,6 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
           else {add([message], 'live', false, null, st.realtimeLive);if (follow && !st.followPaused) toBottom();else drawDown()}
         } }), { class: 'cm-ibtn cm-redpack-btn' }),
         tb('raffle', '抽卡', (e) => instantCardDialog(e.currentTarget)),
-        h('button',{type:'button',class:'cm-ibtn jd-call',title:'随机神临','aria-label':'随机神临',onclick:launchDivine},h('img',{src:'/divine/jinhuan-symbol-green.png',alt:''}),h('span',null,'神临')),
         
         
         
@@ -11767,7 +11761,6 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
     for (const job of [...inflight]) if (job.failed && !job.busy && !job.done) job.unsent()
     if (active()) void chatReads.flush(g.id)
     drawLifetime.abort()
-    divine?.destroy()
     savePosition()
     st.destroyed = true
     st.done = false
@@ -12087,38 +12080,6 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
   }
   const api_ = { el, poll, destroy, update, updateFields, actionTicket, setReply, setEdit, recalled, takeBack, quoteMsg, jumpTo, gallery, search, atUser, openBotSpace, openActivity, openDuel, redrawLinkPreviews, send: (t) => send(t), focus: () => ta.focus(), group: g, st }
   mainView.pane = api_
-  // Game suggestions fill the existing editor. Sending, media, mention and
-  // reply permissions stay on the standard chat path.
-  function prepareDivine(text, ref) {
-    if (!active() || st.lost || st.editing || st.destroyed) return false
-    if ((text && ta.value.trim()) || (st.reply && st.reply.id !== ref?.id)) {
-      toast('先处理输入框里的草稿或引用，原内容已保留', 'info')
-      return false
-    }
-    if (ref && !ref.deleted) setReply(ref, false)
-    if (text) { ta.value = text; grow(); rememberTextDraft() }
-    ta.focus({ preventScroll:true })
-    if (text) {
-      ta.setSelectionRange(ta.value.length, ta.value.length)
-      ta.dispatchEvent(new Event('input',{bubbles:true}))
-    }
-    return true
-  }
-  function getDivine() {
-    return divineLoad ||= import('/chat-divine.js').then(({ mountChatDivine }) => {
-      if (active() && !st.lost) divine = mountChatDivine({
-        gid:g.id, h, api, toast, avatar, compose, list, allowSave:!g.abyss && g.id!==1,
-        live:() => active() && !st.lost, bottom:() => st.stick && !st.after && !histEl && nearBottom(),
-        scroll:toBottom, find:id => mainView.find(id), jump:jumpTo,
-        reply:() => st.reply, releaseReply:()=>setReply(null,false), prepare:prepareDivine, image:()=>{ if (active() && !st.lost && !st.editing) att.pick() }, busy:() => !!(st.editing || ta.value.trim() || att.items.length),
-      })
-      return divine
-    }).catch(error => { divineLoad=null; throw error })
-  }
-  function launchDivine() {
-    getDivine().then(panel => panel?.open()).catch(() => { if(active())toast('神临加载失败，请重试','err') })
-  }
-  if (userId) void getDivine().catch(() => {})
   // 消息上的右键 / 左滑：委托在整个 pane 上（跟着 pane 进小窗 document），按消息所在列表找视图和消息。
   // 发送中的占位不在任何列表里，自然不管
   const msgAt = (t) => {
