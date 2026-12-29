@@ -2983,7 +2983,7 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel .seat-gear { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; min-height: 20px; }
 .cm-duel .seat-gear b { padding: 0 5px; border-radius: 5px; background: var(--text); color: var(--surface); font-size: 11px; line-height: 20px; }
 .cm-duel .seat-life b { color: var(--hurt); font-size: 13px; }
-.cm-duel .asleep .seat-face > :not(.seat-fates, .seat-chain) { filter: grayscale(1) brightness(.8); }
+.cm-duel .asleep .seat-face > :not(.seat-fates, .seat-chain, .seat-judge) { filter: grayscale(1) brightness(.8); }
 .cm-duel .dying .seat-face { box-shadow: 0 0 0 3px var(--surface), 0 0 0 7px var(--hurt); }
 .cm-duel .active .seat-face { box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px var(--primary); }
 .cm-duel .hit .seat-face { box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px var(--hurt); }
@@ -3343,11 +3343,15 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel .seat-gear .offense { background: #6b3410f2; color: #ffe0c4; box-shadow: inset 0 0 0 1px #f0a05a99; border-radius: 3px 9px 9px 3px; padding-right: 6px; }
 .cm-duel .seat-gear .offense i { color: #ffb36b; }
 .cm-duel .seat-gear .treasure { background: #45305cf2; color: #eedcff; box-shadow: inset 0 0 0 1px #b48be099; }
-/* 判定区：挂在头像右侧的大字，和装备分开。 */
+/* 延时锦囊紧贴头像下沿，单张用全名，多张各占一格。 */
+.cm-duel .seat-judge { position: relative; z-index: 2; display: flex; gap: 2px; padding: 2px; background: #21150e; border-radius: 6px; box-shadow: 0 0 0 1px #ffdc86, 0 2px 6px #000a; }
+.cm-duel .seat-judge > b { min-width: 18px; padding: 0 3px; border-radius: 4px; font: 800 14px/21px sans-serif; white-space: nowrap; text-align: center; color: white; background: #bf2721; cursor: help; }
+.cm-duel .seat-judge .bingliang { background: #ffcf56; color: #412200; }
+.cm-duel .seat-judge .shandian { background: #6540bf; }
+.cm-duel [data-part=me] .seat-judge { position: absolute; left: 50%; bottom: -4px; translate: -50% 0; }
+.cm-duel:is(.crowd,.short) .seat-judge > b { min-width: 16px; padding: 0 2px; font-size: 12px; line-height: 18px; }
 .cm-duel .seat-fates { position: absolute; right: -9px; top: 26px; z-index: 2; display: flex; flex-direction: column; gap: 3px; }
 .cm-duel .fate { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 50%; background: #b3261c; color: #fff3cf; box-shadow: 0 0 0 1.5px #ffe0a0, 0 2px 8px #000a; font: 700 17px/1 var(--brush); cursor: help; }
-.cm-duel .fate.bingliang { background: #8a5a12; }
-.cm-duel .fate.shandian { background: #5a35a8; }
 .cm-duel [data-part=me] .seat-fates { flex-direction: row; gap: 1px; right: -8px; left: auto; top: -11px; }
 .cm-duel [data-part=me] .fate { width: 23px; height: 23px; font-size: 15px; }
 /* 人多时头像小，标记排在头像上沿，不挡武将名和血量。 */
@@ -3683,9 +3687,12 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel .room-seat .room-team.team-2, .cm-duel .seat-role.team-2 { background: #2f7d4f; color: #fff; }
 .cm-duel .room-seat .room-team.team-3, .cm-duel .seat-role.team-3 { background: #a67a12; color: #fff; }
 
-/* ---- 外观：选了别的背景或卡背才用到这里。不整张压暗，只在有字的地方垫底。 */
-.cm-duel[data-scene=lake]:not(.in-lobby)::before { inset: 0; aspect-ratio: auto; background: url("/chat-duel/looks/bg-tall.webp") center / cover no-repeat; }
-.cm-duel.flat[data-scene=lake]:not(.in-lobby)::before { background-image: url("/chat-duel/looks/bg-wide.webp"); }
+/* 枫湖灯影与全家福。大厅的文字直接叠在背景上，单独增加遮罩。 */
+.cm-duel[data-scene=lake]::before { inset: 0; aspect-ratio: auto; background: url("/chat-duel/looks/bg-tall.webp") center / cover no-repeat; }
+.cm-duel.flat[data-scene=lake]::before { background-image: url("/chat-duel/looks/bg-wide.webp"); }
+.cm-duel[data-scene=lake].in-lobby::after { background: linear-gradient(#0c1a22bd, #0c1a228c 55%, #0c1a2240); }
+.cm-duel[data-scene=lake].in-lobby :is(h3, p, .duel-head) { text-shadow: 0 1px 3px #000, 0 0 8px #0009; }
+.cm-duel[data-scene=lake].in-lobby [data-part=lobby] p { color: #fff2d8; }
 .cm-duel[data-scene=lake]:not(.in-lobby)::after { background: linear-gradient(#0c1a22cc, #0c1a2200 20%); }
 .cm-duel[data-scene=lake]:not(.in-lobby) .duel-centre::before { background: radial-gradient(circle, #fff3dc 0, #ffdfae80 30%, #0000 62%); opacity: .35; }
 .cm-duel[data-scene=lake].my-turn:not(.in-lobby) .duel-centre::before { opacity: .9; }
@@ -3693,7 +3700,7 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel[data-scene=lake]:not(.in-lobby) [data-part=log]:not(.open) { background: #0c1a22d1; }
 .cm-duel[data-scene=lake]:not(.in-lobby) [data-part=roster] .seat-text small { color: #fff6e0; text-shadow: 0 0 2px #0c1a22, 0 0 4px #0c1a22, 0 1px 3px #0c1a22, 0 0 8px #0c1a22; }
 .cm-duel[data-scene=lake]:not(.in-lobby) [data-part=hint] { text-shadow: 0 0 2px #0c1a22, 0 1px 3px #000c; background: radial-gradient(ellipse 52% 60% at 50% 50%, #0c1a22d9, #0c1a2299 60%, #0c1a2200); }
-.cm-duel[data-scene=lake]:not(.in-lobby) > .duel-head button { color: #f3e9d2; text-shadow: 0 1px 3px #000c; }
+.cm-duel[data-scene=lake] > .duel-head button { color: #f3e9d2; text-shadow: 0 1px 3px #000c; }
 .cm-duel.duel-side[data-scene=lake]::before { display: block; }
 .cm-duel.duel-side[data-scene=lake]::after { display: block; background: #0c1a22cc; }
 .cm-duel[data-back=family] { --back: image-set(url("/chat-duel/looks/card-back-small.webp") 2x, url("/chat-duel/looks/card-back.webp") 5x) center / 100% 100% no-repeat; }
@@ -3704,13 +3711,6 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel:is(.short,.crowd,.tiny)[data-back=family] [data-part=stage]:empty::after { font-size: 22px !important; }
 .cm-duel[data-back=family] [data-part=choice] .back:not(.cm-ibtn) { display: grid; place-items: end center; padding: 0 0 5px; }
 .cm-duel[data-back=family] [data-part=choice] .back span { padding: 2px 6px; border-radius: 4px; background: #0c1a22e6; color: #ffe9b0; font-size: 12px; }
-.cm-duel [data-part=lookList] section { display: flex; flex-wrap: wrap; gap: 10px; }
-.cm-duel [data-part=lookList] h4 { flex: 1 0 100%; margin: 12px 0 0; color: #f3dfae; font: 700 16px/1.4 var(--brush); }
-.cm-duel [data-part=lookList] button:not(.cm-ibtn) { display: grid; justify-items: center; gap: 7px; padding: 7px 7px 8px; }
-.cm-duel [data-part=lookList] i { display: block; width: 100px; height: 98px; border-radius: 7px; background: url("/chat-duel/hills.webp") 50% 100% / 150% no-repeat, linear-gradient(#16323a, #1d4046); }
-.cm-duel [data-part=lookList] .look-scene.lake { background: url("/chat-duel/looks/bg-small.webp") center / cover; }
-.cm-duel [data-part=lookList] .look-back { width: 74px; height: 104px; margin-inline: 13px; background: radial-gradient(circle, #6d1a11 0 21px, #dcb566 21.5px 23px, #0000 23.5px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23dcb566' stroke-opacity='.4'%3E%3Cpath d='M8 0l8 8-8 8-8-8zM8 4l4 4-4 4-4-4z'/%3E%3C/svg%3E") center, linear-gradient(150deg, #a5301f, #64150d); }
-.cm-duel [data-part=lookList] .look-back.family { background: url("/chat-duel/looks/card-back-small.webp") center / 100% 100%; }
 
 /* 电脑上聊天和记录放在牌桌左边。群聊那一栏太窄时让出位置，牌桌不动。 */
 .cm-pane.gr-wide.duel-sided { grid-template-columns: minmax(0, 1fr) var(--duel-side) var(--guess-w); }
@@ -3772,19 +3772,14 @@ body:has(.cm-duel:not([hidden], .in-lobby, .duel-side)) > .toast { top: calc(env
 .cm-duel .duel-quips button:not(.cm-ibtn) { min-height: 44px; padding: 6px 10px; background: #ffffff12; color: #f3ead2; font-size: 14px; line-height: 1.35; text-align: left; }
 .cm-duel .duel-quips button:hover { background: #ffffff22; }
 
-/* 圆章：判定区、横置、翻面。翻面时头像变灰，圆章不变。 */
+/* 圆章：横置、翻面。翻面时头像变灰，圆章不变。 */
 .cm-duel .fate.chained { background: #37474f; box-shadow: 0 0 0 1.5px #cfe3ee, 0 0 10px #9fd0ea, 0 2px 8px #000a; }
 .cm-duel .fate.flipped { background: #e9d9b0; color: #2a1c08; }
-.cm-duel:not(.crowd) [data-part=roster] .seat-fates[data-n="3"] { top: 21px; gap: 2px; }
-.cm-duel:not(.crowd) [data-part=roster] .seat-fates[data-n="3"] .fate { width: 25px; height: 25px; font-size: 16px; }
-.cm-duel:not(.crowd) [data-part=roster] .seat-fates:is([data-n="4"], [data-n="5"]) { top: 18px; gap: 0; }
-.cm-duel:not(.crowd) [data-part=roster] .seat-fates:is([data-n="4"], [data-n="5"]) .fate { width: 22px; height: 22px; margin-bottom: -1px; font-size: 14px; }
 .cm-duel .seat-chain { position: absolute; inset: auto 0 -7px; height: 13px; z-index: 1; pointer-events: none; filter: drop-shadow(0 1px 2px #000); background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='13'%3E%3Cg fill='none' stroke='%23d5dde2' stroke-width='2.6'%3E%3Crect x='1.5' y='2' width='14' height='9' rx='4.5'/%3E%3Cpath d='M13 6.5h13M0 6.5h4' stroke-width='3.4'/%3E%3C/g%3E%3C/svg%3E") 0 50% / 26px 13px repeat-x; }
 .cm-duel [data-part=me] .seat-fates { position: static; flex-direction: row; gap: 5px; }
 .cm-duel [data-part=me] .seat-fates:empty { display: none; }
 .cm-duel [data-part=me] .fate { width: 25px; height: 25px; font-size: 16px; line-height: 1; color: #fff3cf; }
 .cm-duel [data-part=me] .fate.flipped { color: #2a1c08; }
-.cm-duel.crowd [data-part=roster] .seat-fates:is([data-n="4"], [data-n="5"]) .fate + .fate { margin-right: -7px; }
 .cm-duel.crowd [data-part=roster] .seat-chain { bottom: -5px; height: 9px; background-size: 18px 9px; }
 .cm-duel [data-part=roster] .seat-face .seat-chain { top: auto; }
 

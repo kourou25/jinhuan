@@ -128,7 +128,7 @@ export function createDuelHub({ store, speed = 1 }) {
     const options = duelOptions(raw.options)
     const table = {
       id: randomBytes(16).toString('hex'), gid, host: user.id, state: 'waiting', options, rev: 1, dirty: true, games: 0,
-      seats: Array(options.size).fill(null), kicked: new Set(), viewers: new Map(), waiters: new Set(), timers: new Map(), at: Date.now(), alone: 0,
+      seats: Array(options.size).fill(null), viewers: new Map(), waiters: new Set(), timers: new Map(), at: Date.now(), alone: 0,
     }
     table.seats[0] = { ...newSeat(table, user, raw), ready: true }
     tables.set(table.id, table)
@@ -153,7 +153,6 @@ export function createDuelHub({ store, speed = 1 }) {
   }
   function sit(table, user, { seat, ...wish } = {}) {
     if (table.state !== 'waiting') refuse(table.state === 'playing' ? '已经开打了，先旁观一会儿吧' : '这局刚打完，等再来一局')
-    if (table.kicked.has(user.id)) refuse('房主把你请出了这桌', 403)
     const from = seatOf(table, user.id)
     // 已经坐着的人再点一次群里的邀请，就当是回来看看。
     if (from >= 0 && !Number.isInteger(seat)) return
@@ -358,7 +357,7 @@ export function createDuelHub({ store, speed = 1 }) {
   function frame(table, uid, after = 0, epoch = '') {
     const seat = seatOf(table, uid)
     const out = {
-      id: table.id, rev: table.rev, state: table.state, options: table.options, seat, kicked: table.kicked.has(uid) || undefined, broken: table.broken || undefined, watching: watching(table),
+      id: table.id, rev: table.rev, state: table.state, options: table.options, seat, broken: table.broken || undefined, watching: watching(table),
       host: table.seats.findIndex((s) => s?.uid === table.host), games: table.games,
       seats: table.seats.map((s) => s && { name: s.name, avatar: s.avatar, bot: s.bot, team: s.team, ready: s.ready, want: s.want, skin: s.skin, online: s.bot || online(s.uid), away: s.away || s.left, idle: s.idle }),
     }
@@ -458,7 +457,6 @@ export function createDuelHub({ store, speed = 1 }) {
         if (!Number.isInteger(body.seat)) refuse('座位无效', 400)
         const other = table.seats[body.seat]
         if (!other || other.bot || other.uid === user.id) refuse('座位无效', 400)
-        table.kicked.add(other.uid)
         table.seats[body.seat] = null
         changed(table)
         break
@@ -542,7 +540,7 @@ export function createDuelHub({ store, speed = 1 }) {
       const { id, gid, host, state, options, seats, games, match, seed, inputs, started, called, caller } = table
       const room = table.duel?.room
       await store.save(id, gid, JSON.stringify({
-        rules: RULES, id, gid, host, state, options, seats, games, match, seed, started, called, caller, kicked: [...table.kicked],
+        rules: RULES, id, gid, host, state, options, seats, games, match, seed, started, called, caller,
         ...(state === 'playing' ? { inputs, naps: table.naps, step: room.step, asked: room.asked } : {}),
       }))
     } catch (error) {
@@ -555,7 +553,7 @@ export function createDuelHub({ store, speed = 1 }) {
       let table
       try {
         const saved = JSON.parse(data)
-        table = { ...saved, rev: 1, dirty: true, kicked: new Set(saved.kicked), viewers: new Map(), waiters: new Set(), timers: new Map(), at: Date.now(), alone: 0, saved, live: true }
+        table = { ...saved, rev: 1, dirty: true, viewers: new Map(), waiters: new Set(), timers: new Map(), at: Date.now(), alone: 0, saved, live: true }
         if (saved.caller != null && saved.called) lastCalls.set(`${table.gid}:${saved.caller}`, saved.called)
         for (const seat of table.seats) if (seat?.uid != null) seen.set(seat.uid, { polls: 0, at: Date.now() + 15000 })
         tables.set(table.id, table)
