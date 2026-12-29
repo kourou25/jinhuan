@@ -97,6 +97,7 @@ import { chatPolls } from '../routes/chat-polls'
 import { chatExile } from '../routes/chat-exile'
 import { roulette, pendingRouletteCrowns } from '../routes/abyss-roulette'
 import { chatDuel } from '../routes/chat-duel'
+import { registerDivine, observeDivine, invalidateDivine } from '../routes/chat-divine.mjs'
 import { pendingRouletteInvitations } from '../services/abyss-roulette-invitations'
 import { chatExileViews, exileMutedText, requireGroupSpeaking } from '../services/chat-exile'
 import { rouletteProbation, settleRouletteProbation } from '../services/abyss-roulette-probation'
@@ -13331,6 +13332,7 @@ async function chatDup(c, gid, uid, body, replyTo, img, retry, joinedAt) {
 		floor: full[0].seq
 	};
 }
+registerDivine(app,{needNotLimited,isChatAdmin});
 app.post("/api/chat/groups/:id/messages", async (c) => {
 	assertChatCommandUser(c);
 	const { u, g } = await needMember(c, groupId(c));
@@ -13483,6 +13485,10 @@ async function createChatMessage(c, u, g, command) {
 		throw error;
 	});
 	const id = committed[beforeMessage.length].results[0].id;
+	// Run only for a newly committed group message, never for a replay or a bot-space command.
+	if (!botSpace && !botEvent && !shared && u.kind !== "bot" && !media.some(x => x.kind === "f")) {
+		await observeDivine(c,g,{mid:id,uid:u.id,at:t,body,reply:replyTo,photo:!!key});
+	}
 	const botIndex = beforeMessage.length + (command ? 2 : 1);
 	if (botEvent?.id && committed[botIndex].results.length) c.executionCtx.waitUntil(deliverBotEvent(c.env, botEvent.id).catch(() => console.error("chat_bot_delivery_failed")));
 	if (!command && shared) await db.batch(sharedPacketStatements(db, id, body, shared));
@@ -14177,6 +14183,7 @@ app.delete("/api/chat/messages/:id", async (c) => {
 	if (command) {
 		if (!await writeChatMutation(db, g, m, command, t, writes)) return chatMutationResponse(c, command);
 	} else await db.batch(writes);
+	invalidateDivine(g.id,m.id);
 	const keys = [.../* @__PURE__ */ new Set([...m.image_key ? [m.image_key] : [], ...mediaKeys(msgMedia(m) ?? [])])];
 	if (keys.length) await c.env.BUCKET.delete(keys);
 	return command ? chatMutationResponse(c, command) : c.json({ ok: true });
@@ -14208,9 +14215,11 @@ app.patch("/api/chat/messages/:id", async (c) => {
 	];
 	if (command) {
 		await writeChatMutation(c.env.DB, g, m, command, t, writes);
+		invalidateDivine(g.id,m.id);
 		return chatMutationResponse(c, command);
 	}
 	await c.env.DB.batch(writes);
+	invalidateDivine(g.id,m.id);
 	const [message] = await decorateMsgs(c, [{
 		...m,
 		body,

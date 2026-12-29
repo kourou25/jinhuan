@@ -1,0 +1,252 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createDivineHub, decks } from '../../src/services/chat-divine.mjs'
+import { cards, cue, cardLines } from '../../public/chat-divine-cards.js'
+
+const member={joined_at:0,history_floor:0}
+function setup(id='',phrase='明月照青山'){
+  let t=1000000,mid=100
+  const source={mid,at:t,uid:1,body:phrase}
+  const hub=createDivineHub({clock:()=>t,random:()=>id?(decks.indexOf(id)+.2)/decks.length:0})
+  const view=(uid=1,gid=8,bound=member)=>hub.view(gid,uid,bound)
+  const act=(op,uid=1,opts={})=>hub.act(8,uid,{do:op,token:view().token,...opts},member,source)
+  const send=(uid,body,reply=0,target=null,photo=false)=>{
+    const m={uid,body,mid:++mid,at:t,reply,photo}
+    hub.observe(8,m,target)
+    return m
+  }
+  if(id){
+    assert.equal(act('summon'),undefined)
+    assert.ok(view().options.includes(id),id)
+    assert.equal(act('pick',1,{id}),undefined)
+  }
+  return {hub,act,view,send,source,tick:s=>t+=s}
+}
+test('12 张卡都有两行操作与结果、详细规则和对应的位图',()=>{
+  assert.deepEqual(Object.keys(cards),decks)
+  const slots=new Set()
+  for(const id of decks){
+    const c=cards[id]
+    assert.equal(c.lines.length,2)
+    assert.ok(c.detail.length>30)
+    assert.match(c.art,/^(stage|film|arcade)[0-3]$/)
+    slots.add(c.art)
+    for(const line of cardLines(id,'小西瓜'))assert.ok(line.length<=14, line)
+    const image=readFileSync(new URL('../../public/divine/'+c.art.slice(0,-1)+'.webp',import.meta.url))
+    assert.equal(image.toString('ascii',8,12),'WEBP')
+    for(const uid of [1,2])assert.ok(cue(setup(id).view(uid),()=> '群友','明月照青山').line)
+  }
+  assert.equal(slots.size,12)
+  assert.ok(cardLines('hell','小明')[1].includes('小明'))
+  for(const file of ['chat-divine.js','chat-divine.css','chat-divine-cards.js','chat-divine-poster.js']){
+    const src=readFileSync(new URL('../../public/'+file,import.meta.url),'utf8')
+    assert.doesNotMatch(src,/\.svg|<svg|innerHTML/i)
+  }
+})
+test('三选一、一次换牌、旧令牌失效，抢选只能成功一次',()=>{
+  const {act,view}=setup()
+  assert.equal(act('summon'),undefined)
+  const old=view()
+  assert.equal(new Set(old.options).size,3)
+  assert.ok(act('reroll',2))
+  assert.equal(act('reroll'),undefined)
+  assert.ok(view().options.every(id=>!old.options.includes(id)))
+  assert.ok(act('reroll'))
+  const id=view().options[0]
+  assert.ok(act('pick',1,{id,token:old.token}))
+  assert.ok(act('pick',1,{id:old.options[0]}))
+  assert.equal(act('pick',2,{id}),undefined)
+  assert.ok(act('pick',1,{id}))
+  assert.equal(view(2).mine,true)
+  assert.ok(act('stop',1))
+  assert.equal(act('stop',2),undefined)
+  assert.ok(act('summon'))
+})
+test('没有可引用消息也能发牌和换牌，六张自由开场互不重复',()=>{
+  const {hub,view}=setup()
+  hub.act(8,2,{do:'summon'},member)
+  const first=view()
+  hub.act(8,2,{do:'reroll',token:first.token},member)
+  const both=[...view().options,...first.options]
+  assert.equal(new Set(both).size,6)
+  assert.ok(both.every(id=>!cards[id].anchor))
+})
+test('群隔离、历史边界、公开数据无账号或原话、自动失效',()=>{
+  const {view,tick,send}=setup('hell','一段只有本群可见的原话')
+  assert.equal(view(1,9).phase,'idle')
+  for(const bound of [{joined_at:1000001,history_floor:0},{joined_at:1,history_floor:101}]){
+    assert.deepEqual(view(4,8,bound),{phase:'idle',hidden:true,rev:view().rev})
+  }
+  send(2,'踩')
+  assert.doesNotMatch(JSON.stringify(view()),/只有本群|username|avatar|uid|body|phrase/)
+  tick(241)
+  assert.equal(view().phase,'idle')
+})
+test('自动触发要有不同群友，指令与重复提交不累计，结束后有冷却',()=>{
+  const {send,view,hub}=setup()
+  for(let i=0;i<70;i++)send(1,'开麦')
+  for(let i=0;i<70;i++)send(2,'/开麦')
+  assert.equal(view().phase,'idle')
+  for(let i=0;i<7;i++){const m=send(2,'开麦');hub.observe(8,m)}
+  assert.equal(view().phase,'idle')
+  send(1,'唱首歌')
+  assert.equal(view().auto,true)
+  assert.ok(view().options.includes('mic'))
+  assert.equal(view().stop,false)
+  assert.equal(hub.act(8,7,{do:'stop',token:view().token},member,null,true),undefined)
+  for(let i=0;i<70;i++)send(1+i%2,'唱首歌')
+  assert.equal(view().phase,'idle')
+})
+test('群聊法庭必须有新证人，翻供后可撤诉，撤回关键发言清场',()=>{
+  const {send,view,hub}=setup('court')
+  send(2,'无引用')
+  assert.equal(view().step,'accuse')
+  const accuser=send(2,'举证',100)
+  send(2,'自己补刀',accuser.mid)
+  assert.equal(view().step,'testify')
+  send(3,'补刀',accuser.mid)
+  send(1,'翻供')
+  assert.equal(view().step,'appeal')
+  const last=send(2,'撤诉')
+  assert.deepEqual(view().award,{label:'心虚证人',left:3,mid:accuser.mid})
+  hub.invalidate(8,last.mid)
+  assert.equal(view().phase,'idle')
+})
+test('地府排除自投、重复投、无关句子，平票时可请新群友判定',()=>{
+  const {send,view,hub}=setup('hell')
+  send(1,'捞')
+  assert.equal(view().fx[0].skin,'pit')
+  send(2,'捞鱼')
+  send(3,'救命')
+  assert.equal(view().votes.length,0)
+  const m=send(2,'捞')
+  hub.observe(8,m)
+  send(2,'踩')
+  send(3,'踩')
+  assert.equal(view().step,'tie')
+  const referee=send(4,'我来')
+  send(3,'你决定',referee.mid,referee)
+  assert.equal(view(4).called,true)
+  send(5,'捞')
+  assert.equal(view().step,'jury')
+  send(4,'踩')
+  assert.deepEqual(view().votes,[1,-1,-1])
+  send(2,'没效果')
+  const before=view().fx.length
+  for(let i=0;i<5;i++)send(1,'地府还能发消息')
+  assert.equal(view().fx.length,before+3)
+  assert.equal(view().award.left,0)
+})
+test('麦给你了按尾字接唱，传麦后只接受指定新人',()=>{
+  const {send,view}=setup('mic')
+  assert.equal(view().tail,'山')
+  send(2,'月亮')
+  const next=send(3,'我在听')
+  send(2,'山高水长！')
+  assert.equal(view().tail,'长')
+  send(2,'请你来',next.mid,next)
+  send(4,'长风')
+  assert.equal(view().step,'last')
+  send(3,'长风破浪')
+  assert.deepEqual(view().award,{label:'群聊歌房',left:3,mid:0})
+})
+test('全群喊你只用三人就能完成，两次传棒不能回传且原文不变',()=>{
+  const {send,view,source}=setup('ping')
+  const a=send(2,'真巧'),b=send(3,'确实')
+  assert.equal(a.body,'真巧')
+  assert.equal(view().fx[1].target,source.mid)
+  send(1,'给你',a.mid,a)
+  assert.equal(view(2).tagged,true)
+  send(2,'回去',source.mid,source)
+  assert.equal(view().passes,1)
+  send(2,'接着',b.mid,b)
+  assert.equal(view().actors.length,3)
+  assert.equal(view().award.mid,b.mid)
+  assert.equal(view().phase,'result')
+})
+test('斗图对波只认图片或表情，第三人回复获胜图',()=>{
+  const {send,view}=setup('meme')
+  send(1,'纯文字')
+  send(2,'[cat:laugh]')
+  assert.equal(view().step,'first')
+  const a=send(1,'',0,null,true)
+  send(2,'[cat:laugh]')
+  send(2,'我选',a.mid)
+  assert.equal(view().step,'judge')
+  send(3,'这张赢',a.mid)
+  assert.equal(view().award.label,'本群图王')
+})
+test('赛博欠条需两名见证人，延期时再提下次会翻出旧账',()=>{
+  const {send,view}=setup('pact')
+  send(2,'作证',100);send(2,'作证',100);send(3,'作证')
+  assert.equal(view().step,'witness')
+  send(3,'按爪',100);send(1,'下次')
+  assert.equal(view().award.label,'画饼王')
+  send(1,'下次再说吧')
+  assert.equal(view().previous,100)
+  assert.ok(view().options.includes('pact'))
+})
+for(const [id,topic,label,skin] of [['paint','[cat:ok]','神配字','crown'],['fake','假装撤回','群聊编剧','crown'],['ai','你如何证明自己？','人机本机','code']]){
+  test(cards[id].title+'只接受两人回复原话，出题者回复定胜负',()=>{
+    const {send,view}=setup(id)
+    const a=send(1,topic)
+    send(1,'不能自己回',a.mid);send(2,'未引用')
+    const one=send(2,'第一句',a.mid)
+    send(2,'重复',a.mid);send(3,'第二句',a.mid)
+    assert.equal(view().step,'choose')
+    send(4,'我来选',one.mid)
+    assert.equal(view().step,'choose')
+    send(1,'就是你',one.mid)
+    assert.equal(view().chosen,one.mid)
+    assert.equal(view().award.label,label)
+    send(2,'获奖了')
+    assert.equal(view().fx.at(-1).skin,skin)
+  })
+}
+test('队形先复读，第三人可维持或拆台，修改原话不再继续',()=>{
+  for(const echo of [true,false]){
+    const {send,view,hub}=setup('line')
+    send(2,'随便聊聊')
+    assert.equal(view().actors.length,1)
+    send(2,'明月照青山')
+    send(3,echo?'明月照青山':'不跟队')
+    assert.equal(view().award.label,echo?'复读机':'队形叛徒')
+    hub.invalidate(8,100)
+    assert.equal(view().phase,'idle')
+  }
+})
+test('换头需本人明确同意，演完由旁人评选并恢复头像',()=>{
+  const {send,view}=setup('swap')
+  const guest=send(2,'群友在此')
+  send(1,'邀请',guest.mid,guest)
+  send(3,'同意')
+  assert.equal(view().step,'consent')
+  send(2,'同意')
+  const act=send(2,'换个口头禅')
+  assert.equal(view(2).acted,true)
+  send(2,'只算一次');send(1,'我也来')
+  assert.equal(view().fx.filter(x=>x.skin==='mask').length,2)
+  send(3,'你赢了',act.mid)
+  assert.equal(view().award.label,'换头影帝')
+  assert.equal(view().fx.length,0)
+})
+test('拒绝换头不加任何效果',()=>{
+  const {send,view}=setup('swap')
+  const m=send(2,'嗯')
+  send(1,'邀请',m.mid,m);send(2,'不换')
+  assert.equal(view().phase,'result')
+  assert.equal(view().award,null)
+  assert.equal(view().fx.length,0)
+})
+test('拜年需要两份回礼，标出原样群发，全群共同消耗三次特效',()=>{
+  const {send,view,tick}=setup('year')
+  const m=send(1,'今年顺利')
+  send(2,'今年顺利',m.mid)
+  assert.equal(view().actors[1].label,'原样群发')
+  send(3,'大家都好',m.mid)
+  send(4,'接祝福');send(3,'接祝福')
+  assert.equal(view().award.left,1)
+  tick(121)
+  assert.equal(view().phase,'idle')
+})
