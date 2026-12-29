@@ -1114,7 +1114,7 @@ export function createDuelPanel({
     const people = f.seats.map((seat, i) => {
       if (!seat) {
         const item = host ? button('＋ 电脑', () => send({ do: 'bot', seat: i }, item)) : button(mine ? '坐这里' : '坐下', () => (mine ? send({ do: 'sit', seat: i }, item) : attempt(() => command(f.id, { do: 'sit', seat: i, ...wishBody() }), item)))
-        return h('div', { class: 'room-seat empty' }, node('span', '', 'duel-face'), node('b', '空位'), !f.kicked && item)
+        return h('div', { class: 'room-seat empty' }, node('span', '', 'duel-face'), node('b', '空位'), item)
       }
       const face = seat.want ? facePic({ role: seat.want, skin: seat.skin }) : seatFace(seat)
       const state = seat.bot ? '电脑' : !seat.online ? '离线' : i === f.host ? '房主' : seat.ready ? '已准备' : '未准备'
@@ -1168,7 +1168,7 @@ export function createDuelPanel({
     const quit = button(mine ? '离开这桌' : '不看了', leaveTable)
     return [
       h('section', { class: 'room-people' }, ...people),
-      !mine && node('p', f.kicked ? '房主把你请出了这桌。你还能在这里看他们打，也可以自己开一桌。' : free ? '你在旁观这桌。点空位就能加入。' : '这桌坐满了，你可以旁观。', 'hall-none'),
+      !mine && node('p', free ? '你在旁观这桌。点空位就能加入。' : '这桌坐满了，你可以旁观。', 'hall-none'),
       want,
       h('section', { class: 'room-set' + (host ? '' : ' locked') },
         chips('玩法', Object.keys(modes), mode, (v) => modes[v], 'mode'),
@@ -2164,16 +2164,21 @@ export function createDuelPanel({
     // 自己的装备单独一排，在头像下面。
     if (!mine) for (const card of equipment(p)) gear.append(gearChip(card))
     const fates = node('span', '', 'seat-fates')
-    if (p.judge.length || p.linked || p.facedown) {
-      // 判定区、横置和翻面最容易忘，都做成圆章挂在头像边上，和装备分开。
-      for (const card of p.judge) fates.append(tagged(node('b', marks[kindOf(card)], 'fate ' + kindOf(card)), card, names[kindOf(card)]))
+    // 延时锦囊单独一行，避免和横置、翻面叠在一起。
+    const judge = node('span', '', 'seat-judge')
+    for (const card of p.judge) {
+      const kind = kindOf(card)
+      const label = p.judge.length === 1 ? names[kind] : marks[kind]
+      judge.append(tagged(node('b', label, kind), card, '待判定：' + names[kind]))
+    }
+    if (mine && p.judge.length) portrait.append(judge)
+    if (p.linked || p.facedown) {
       for (const [on, mark, kind, title] of [[p.linked, '连', 'chained', '铁索横置'], [p.facedown, '翻', 'flipped', '武将牌翻面']])
         if (on) fates.append(h('b', { class: 'fate ' + kind, title, 'aria-label': title }, mark))
-      fates.dataset.n = fates.childElementCount
       if (p.linked) portrait.append(node('span', '', 'seat-chain'))
       if (!mine) portrait.append(fates)
     }
-    gearNews(p, [mine ? el('worn') : gear, mine ? fates : portrait], portrait)
+    gearNews(p, [mine ? el('worn') : gear, judge], portrait)
     for (const [title, text] of states(p)) {
       if (text === '连' || text === '翻面') continue
       const tag = node('b', text)
@@ -2191,6 +2196,7 @@ export function createDuelPanel({
       const plate = node('span', '', 'seat-plate')
       plate.append(node('b', p.role), life)
       portrait.append(plate)
+      if (p.judge.length) text.append(judge)
       text.append(label, gear)
     }
     if (clock && !mine) {
