@@ -68,6 +68,7 @@ export function createDuelPanel({
    <button type="button" data-part="sideOpen" hidden>聊天</button>
    <button type="button" data-part="sound"></button>
    <button type="button" data-part="menuOpen">菜单</button>
+   <button type="button" data-part="minimize" hidden title="保留座位，回群聊等人">去群聊</button>
    <button type="button" data-part="back" class="cm-ibtn" aria-label="返回群聊" title="返回群聊"></button>
  </div>
  <div data-part="lobby"></div>
@@ -181,6 +182,21 @@ export function createDuelPanel({
   el('back').append(glyph('close'))
   el('toHall').append(glyph('chevL'))
   el('back').onclick = () => close(true)
+  el('minimize').onclick = () => close(true)
+  // 收起时继续订阅原桌，开局后由玩家自己点回去，不打断正在输入的群消息。
+  const resume = h('button', { type: 'button', class: 'cm-duel-resume', 'aria-live': 'polite' })
+  resume.hidden = true
+  resume.onclick = () => opener.click()
+  chat.prepend(resume)
+  function updateResume() {
+    const f = net?.frame
+    resume.hidden = !panel.hidden || !f || f.seat < 0 || f.state === 'ended'
+    if (resume.hidden) return
+    const started = f.state === 'playing'
+    resume.classList.toggle('started', started)
+    const label = started ? '闺me 杀已开局 · 返回牌局' : '闺me 杀 · 等人 ' + f.seats.filter(Boolean).length + '/' + f.seats.length + ' · 返回房间'
+    if (resume.textContent !== label) resume.textContent = label
+  }
   sendOnEnter(el('draft'), () => el('chat').requestSubmit())
   let keyed = false
   panel.addEventListener('pointerdown', () => { keyed = false }, true)
@@ -231,6 +247,7 @@ export function createDuelPanel({
   function open() {
     if (destroyed || !panel.hidden) return
     panel.hidden = false
+    resume.hidden = true
     opener.setAttribute('aria-expanded', 'true')
     layout()
     observer.observe(pane)
@@ -241,7 +258,7 @@ export function createDuelPanel({
     if (view === 'hall') showHall()
     else refresh()
     if (showChoice && !el('choice').open) el('choice').showModal()
-    else el('back').focus({ preventScroll: true })
+    else (el('minimize').hidden ? el('back') : el('minimize')).focus({ preventScroll: true })
   }
   function close(focus = false) {
     if (panel.hidden) return
@@ -264,10 +281,11 @@ export function createDuelPanel({
     pane.classList.remove('gr-open', 'gr-wide', 'duel-sided', 'duel-cover')
     pane.style.removeProperty('--guess-w')
     pane.style.removeProperty('--duel-side')
+    updateResume()
     restoreScroll()
     opener.setAttribute('aria-expanded', 'false')
     if (focus)
-      (opener.getClientRects().length ? opener : toolsBtn).focus({
+      (!resume.hidden ? resume : opener.getClientRects().length ? opener : toolsBtn).focus({
         preventScroll: true,
       })
   }
@@ -279,6 +297,7 @@ export function createDuelPanel({
     unplug()
     solo?.stop()
     clearInterval(quietTimer)
+    resume.remove()
     aside.remove()
     panel.remove()
   }
@@ -631,6 +650,7 @@ export function createDuelPanel({
   function unplug() {
     net?.stop()
     net = null
+    resume.hidden = true
     signal('')
   }
   function plug(id) {
@@ -668,6 +688,7 @@ export function createDuelPanel({
       rev = frame.rev
       const before = net.frame
       net.frame = frame
+      updateResume()
       remember(frame.seat >= 0 && frame.state === 'playing')
       if (frame.broken && !before?.broken) toast(frame.broken, 'err')
       if (!frame.game) {
@@ -3075,6 +3096,9 @@ export function createDuelPanel({
     panel.classList.toggle('in-lobby', !table)
     el('toHall').hidden = view === 'hall'
     el('menuOpen').hidden = !table
+    const waiting = view === 'seat' && net?.frame?.state === 'waiting' && net.frame.seat >= 0
+    el('minimize').hidden = !waiting
+    el('back').hidden = waiting
     if (!table) hideQuips()
     dock()
     if (table) {
