@@ -2937,6 +2937,8 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel p { margin: 0; }
 .cm-duel button:not(.cm-ibtn,.cm-name) { padding: 7px 12px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--text); font-size: 13px; }
 .cm-duel button:is([aria-pressed=true],[aria-current=true],.picked):not(.cm-ibtn) { box-shadow: 0 0 0 2px var(--primary); }
+.cm-duel-resume { flex: none; align-self: center; margin: 4px 0; padding: 8px 16px; border-radius: 20px; background: #183c40; color: #ffe4a8; font: 600 14px/20px system-ui, sans-serif; cursor: pointer; }
+.cm-duel-resume.started { background: #a33220; color: #fff5db; }
 .cm-duel .duel-head { display: flex; align-items: center; gap: 4px; flex: none; padding: 6px 8px 6px 14px; }
 .cm-duel .duel-head strong { flex: 1; font-size: 14px; }
 .cm-duel .duel-head button:not(.cm-ibtn) { background: none; color: var(--text-2); }
@@ -3687,6 +3689,7 @@ body:has(.roulette-mini:not([hidden])) .game-window-dock{bottom:calc(240px + env
 .cm-duel .room-seat .room-team.team-2, .cm-duel .seat-role.team-2 { background: #2f7d4f; color: #fff; }
 .cm-duel .room-seat .room-team.team-3, .cm-duel .seat-role.team-3 { background: #a67a12; color: #fff; }
 
+.cm-duel .duel-head [data-part=minimize]:not(.cm-ibtn) { padding: 6px 12px; border-radius: 16px; background: #10272de6; box-shadow: inset 0 0 0 1px #e8c78399; white-space: nowrap; }
 /* 枫湖灯影与全家福。大厅的文字直接叠在背景上，单独增加遮罩。 */
 .cm-duel[data-scene=lake]::before { inset: 0; aspect-ratio: auto; background: url("/chat-duel/looks/bg-tall.webp") center / cover no-repeat; }
 .cm-duel.flat[data-scene=lake]::before { background-image: url("/chat-duel/looks/bg-wide.webp"); }
