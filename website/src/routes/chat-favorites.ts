@@ -33,10 +33,12 @@ export const version=(m:Source)=>sha256(JSON.stringify([m.body,m.media,m.image_k
 // 最终发送事务再次核验来源，覆盖 prepare 到实际提交之间的编辑/撤回/取消收藏。
 export async function favoriteSendGuard(c:C,uid:number,raw:unknown,body:string){
  if(raw===undefined)return null
- const data=raw as {id?:unknown;version?:unknown},id=Number(data?.id)
+ const data=raw as {id?:unknown;version?:unknown;editedCaption?:boolean},id=Number(data?.id)
  if(!data||!Number.isSafeInteger(id)||id<1||typeof data.version!=='string')fail(400,'收藏发送标识无效')
  const m=await source(c,uid,id,true)
- if(data.version!==await version(m)||body!==currentDrawShare(m.body))fail(409,'来源消息已变化，请重新打开收藏')
+ // 附件的配文可在输入框修改，原消息和附件仍须通过版本及事务校验。
+ const editedCaption=data.editedCaption===true&&mediaOf(m).length>0
+ if(data.version!==await version(m)||(!editedCaption&&body!==currentDrawShare(m.body)))fail(409,'来源消息已变化，请重新打开收藏')
  return c.env.DB.prepare(`SELECT json(CASE WHEN EXISTS(SELECT 1 FROM chat_messages m WHERE m.id=?2 AND ${access}
  AND m.body=?3 AND m.media IS ?4 AND m.image_key IS ?5
  AND EXISTS(SELECT 1 FROM chat_message_favorites f WHERE f.user_id=?1 AND f.message_id=m.id))
@@ -65,7 +67,7 @@ chatFavorites.get('/api/chat/favorites/:id/media',async c=>{
   u:`/img/${it.p??it.k}`,w:it.w,h:it.h,...(it.p?{v:`/img/${it.k}`} : {}),...(it.kind?{k:it.kind}:{}),...(it.o?{o:`/img/${it.o}`} : {}),...(it.b?{b:1}:{}),
  })
  c.header('Cache-Control','no-store')
- return c.json({media,version:await version(m)})
+ return c.json({body:currentDrawShare(m.body),preview:drawSharePreview(m.body),media,version:await version(m)})
 })
 chatFavorites.post('/api/chat/messages/:id/favorite',async c=>{
  const u=needUser(c),id=idOf(c),m=await source(c,u.id,id)

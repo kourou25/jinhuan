@@ -17428,7 +17428,7 @@ var chatRetentionRoutes = (() => {
       ...it.b ? { b: 1 } : {}
     });
     c.header("Cache-Control", "no-store");
-    return c.json({ media, version: await version(m) });
+    return c.json({ body: currentDrawShare(m.body), preview: drawSharePreview(m.body), media, version: await version(m) });
   });
   chatFavorites.post("/api/chat/messages/:id/favorite", async (c) => {
     const u = needUser(c), id = idOf(c), m = await source(c, u.id, id);

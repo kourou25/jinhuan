@@ -1,4 +1,6 @@
 .cm-favorite-row{flex-wrap:wrap}
+.cm-favorite-full{width:100%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:14px;user-select:text}
+.cm-favorite-row:has(.cm-favorite-preview[aria-expanded="true"]) .cm-favorite-text p{display:none}
 .cm-favorite-preview{flex:none;white-space:nowrap;padding:5px 8px}
 .cm-favorite-media{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px;width:100%;min-width:0}
 .cm-favorite-media[hidden]{display:none}
