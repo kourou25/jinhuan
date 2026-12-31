@@ -3,7 +3,7 @@ import type {Ctx,C} from '../types'
 import {needUser} from '../services/auth'
 import {CHAT_READ_FLOOR,CHAT_READ_SINCE} from '../services/chat-access'
 import {fail} from '../lib/http'
-import {bilibiliLinks,socialLinks,socialCaption,webPreviewLinks,type WebPreviewLink} from '../../public/social-links.js'
+import {bilibiliLinks,dropLinks,socialLinks,socialCaption,webPreviewLinks,type WebPreviewLink} from '../../public/social-links.js'
 import {fetchPreview} from '../services/social-preview'
 import {fetchXMedia} from '../services/social-x'
 import {douyinMediaUrl} from '../services/social-douyin'
@@ -13,6 +13,7 @@ import {fetchSocialVideo,SocialVideoError} from '../services/social-video'
 import {postShareLink} from '../services/social-post'
 import {fetchWebLinkCover,fetchWebLinkPreview} from '../services/web-link-preview'
 import {EXT_SAFE_HEADERS} from '../services/ext-proxy'
+import {dropViewToken} from '../services/drop-view'
 const failedMedia=new Map<string,number>()
 export async function socialMediaResponse(c:C,url:string,kind:'image'|'video',provider='x',alternates:string[]=[]){
  const allowed=provider==='douyin'?douyinMediaUrl:provider==='weibo'?weiboMediaUrl:provider==='instagram'?instagramMediaUrl:undefined
@@ -89,6 +90,18 @@ socialPreview.get('/api/chat/messages/:id/preview/bilibili',async c=>{
  const link=bilibiliLinks(body)[index]
  if(!link?.short)fail(400,'该消息没有可解析的 B 站短链')
  return c.json(await cachedSocialPreview(c,u,link))
+})
+// 寄存柜文件的查看凭证：来源消息看得到才签，只能打开消息里的那个文件，几分钟后失效。
+const dropLimits=new Map<number,{at:number;n:number}>()
+socialPreview.get('/api/chat/messages/:id/preview/drop',async c=>{
+ c.header('Cache-Control','no-store')
+ const {u,body,index}=await sourceMessage(c)
+ const link=dropLinks(body)[index]
+ if(!link)fail(400,'该消息没有寄存柜文件')
+ takePreviewQuota(dropLimits,u.id)
+ const token=await dropViewToken(c.env,{issuer:c.env.OAUTH_ISSUER||new URL(c.req.url).origin,uid:u.id,file:link!.id})
+ if(!token)fail(503,'寄存柜预览暂不可用')
+ return c.json({token,file:link!.id})
 })
 async function webLinkSource(c:C){
  const {u,body,index}=await sourceMessage(c)

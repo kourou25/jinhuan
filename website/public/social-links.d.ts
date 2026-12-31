@@ -12,3 +12,7 @@ export type WebPreviewLink={provider:'web';url:string;host:string}
 export function webPreviewLink(input:string):WebPreviewLink|null
 export function sameSiteHost(a:string,b:string):boolean
 export function webPreviewLinks(text:string,siteHost?:string):WebPreviewLink[]
+export type DropLink={provider:'drop';id:string;url:string;embedUrl:string}
+export const DROP_ORIGIN:string
+export function dropLink(input:string):DropLink|null
+export function dropLinks(text:string):DropLink[]

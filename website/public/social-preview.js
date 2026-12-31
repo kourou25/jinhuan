@@ -1,4 +1,4 @@
-import {bilibiliLink,bilibiliLinks,socialLinks,canSocialPost,socialCaption,webPreviewLinks} from './social-links.js?v=ebf3adea'
+import {bilibiliLink,bilibiliLinks,socialLinks,canSocialPost,socialCaption,webPreviewLinks,dropLinks,DROP_ORIGIN} from './social-links.js?v=ebf3adea'
 
 function bilibiliChatCards(message, { h, api, onRemoval }, available) {
   return bilibiliLinks(message.body || '').slice(0, available).map((link, index) => {
@@ -36,6 +36,53 @@ function bilibiliChatCards(message, { h, api, onRemoval }, available) {
       observer.observe(card)
     }
     onRemoval(card, () => { observer?.disconnect(); abort?.abort(); area.replaceChildren() })
+    return card
+  })
+}
+
+// 寄存柜文件：点一下才加载嵌入页。嵌入页要凭证时，向本站换一张只能看这个文件的短时凭证，用 postMessage 给它。
+function dropCards(message, { h, api, onRemoval }, available) {
+  return dropLinks(message.body || '').slice(0, available).map((link, index) => {
+    const card = h('section', { class: 'cm-social cm-drop', 'aria-label': '寄存柜文件' })
+    const win = card.ownerDocument.defaultView || window
+    const abort = new AbortController()
+    let frame
+    const receive = async event => {
+      if (!frame || event.source !== frame.contentWindow || event.origin !== DROP_ORIGIN || event.data?.file !== link.id) return
+      if (event.data.type === 'drop:login') {
+        win.location.href = '/login?next=' + encodeURIComponent(win.location.pathname + win.location.search)
+        return
+      }
+      if (event.data.type !== 'drop:need-token') return
+      const source = event.source
+      const reply = data => { if (!abort.signal.aborted) source.postMessage({ file: link.id, ...data }, DROP_ORIGIN) }
+      try {
+        const { token } = await api(`/chat/messages/${message.id}/preview/drop?index=${index}`, { signal: abort.signal })
+        reply({ type: 'drop:token', token })
+      } catch (error) {
+        const code = { 401: 'login', 403: 'forbidden', 404: 'forbidden' }[error.status] || 'unavailable'
+        reply({ type: 'drop:error', code, message: error.message })
+      }
+    }
+    const open = () => {
+      const view = card.ownerDocument.defaultView || win
+      view.addEventListener('message', receive, { signal: abort.signal })
+      frame = h('iframe', {
+        src: link.embedUrl + '?theme=' + (card.ownerDocument.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'),
+        title: '寄存柜文件预览',
+        allow: 'autoplay; fullscreen; picture-in-picture',
+        allowfullscreen: true,
+        referrerpolicy: 'no-referrer',
+        sandbox: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation',
+      })
+      card.classList.add('is-open')
+      card.replaceChildren(frame)
+    }
+    card.append(
+      h('div', { class: 'cm-drop-copy' }, h('strong', {}, '寄存柜文件'),
+        h('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer' }, '在寄存柜打开 ↗')),
+      h('button', { type: 'button', class: 'btn btn-primary sm', onclick: open }, '点开预览'))
+    onRemoval(card, () => { abort.abort(); frame?.remove(); frame = null })
     return card
   })
 }
@@ -174,6 +221,7 @@ export function socialCards(message,{h,api,onRemoval,onPost,onOpenMedia,renderVi
  })
  if(!post){
   cards.push(...bilibiliChatCards(message, { h, api, onRemoval }, 2-cards.length))
+  cards.push(...dropCards(message, { h, api, onRemoval }, 2-cards.length))
   cards.push(...webLinkCards(message, { h, api, onRemoval, imageLink }, 2-cards.length))
  }
  return cards
