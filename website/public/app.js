@@ -9214,7 +9214,14 @@ function mediaTray({ forWhat = 'meme', max = MAX_FILES } = {}) {
     changed()
   }
   t.redraw = () => draw()
+  // 收藏附件作为一组保留，点聊天发送时才复制，避免预览或放弃草稿产生上传。
+  t.addFavorite = (id, detail) => {
+    if (t.items.length) throw Error('请先发送或移除输入框中已有的附件')
+    t.items.push({ favorite: { id, version: detail.version }, media: detail.media, state: 'ok' })
+    changed()
+  }
   t.add = (files) => {
+    if (t.items[0]?.favorite) return toast('请先发送或移除收藏附件', 'err')
     files = [...files]
     const errs = files.map(checkFile).filter(Boolean)
     files = files.filter((f) => !checkFile(f))
@@ -9237,7 +9244,7 @@ function mediaTray({ forWhat = 'meme', max = MAX_FILES } = {}) {
     if (errs.length) toast(errs[0], 'err')
     changed()
   }
-  const cancel = it => { it.gen=(it.gen||0)+1;it.controller?.abort();URL.revokeObjectURL(it.url) }
+  const cancel = it => { it.gen=(it.gen||0)+1;it.controller?.abort();if(it.url)URL.revokeObjectURL(it.url) }
   t.remove = (it) => { cancel(it); t.items = t.items.filter((x) => x !== it); changed() }
   t.move = (it, d) => {
     const i = t.items.indexOf(it)
@@ -9265,7 +9272,7 @@ function mediaTray({ forWhat = 'meme', max = MAX_FILES } = {}) {
     return t.items.map((it) => { const { blur: _uploadedBlur, ...out } = it.out; return { ...out, ...(it.blur ? { blur: 1 } : {}), ...(t.car && t.items.length > 1 ? { car: 1 } : {}) } })
   }
   // 乐观显示用：本地预览地址
-  t.local = () => t.items.map((it) => {
+  t.local = () => t.items[0]?.favorite ? t.items[0].media : t.items.map((it) => {
     // 普通视频复用托盘 URL；实况照片的托盘 URL 是静图，另建的视频 URL 随乐观消息释放。
     const video = it.video ? (it.still ? URL.createObjectURL(it.file) : it.url) : undefined
     if (it.still && video) localVideos.add(video)
@@ -9285,6 +9292,13 @@ function mediaTray({ forWhat = 'meme', max = MAX_FILES } = {}) {
   }
   function draw() {
     el.hidden = !t.items.length
+    const saved = t.items[0]
+    if (saved?.favorite) {
+      const label = saved.media.map(m => m.n || KIND_LABEL[m.k] || '图片').join('、')
+      el.replaceChildren(h('button', { type: 'button', class: 'btn sm', title: label, 'aria-label': '移除收藏附件 ' + label, onclick: () => t.remove(saved) },
+        '收藏附件 × ' + saved.media.length, icon('close', 'i tiny')))
+      return
+    }
     el.replaceChildren(...nodes(t.items.map((it, i) => {
       const thumb = it.video && !it.still && !it.kept
         ? h('video', { src: it.url, muted: true, playsinline: true, preload: 'metadata' })
@@ -11542,12 +11556,19 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
       state.textContent = '发送中…'
       state.classList.remove('err')
       try {
+        const source = job.tray?.items[0]?.favorite
+        if (source && !job.media) {
+          const prepared = await api(`/chat/favorites/${source.id}/prepare`, { method: 'POST', body: { nonce: job.commandId } })
+          if (prepared.favorite.version !== source.version) throw Error('来源消息已变化，请重新打开收藏')
+          job.media = prepared.media
+          job.favorite = { ...source, editedCaption: body !== prepared.body }
+        }
         const media = job.tray ? (job.media ||= await job.tray.media()) : undefined
         if (job.done || !sendable() || permission !== permissionRevision) return
         const started = deliveryRevision
         // 重试复用这一条发送的标识。新发送即使内容相同，也使用独立标识。
         if (!job.tries) job.anonState = findGroup(g.id)?.anon
-        const { message: saved } = await api(`/chat/groups/${g.id}/messages`, { method: 'POST', body: { command_id: job.commandId, body, reply_to: job.reply?.id || 0, media, retry: job.tries++ > 0 || undefined } })
+        const { message: saved } = await api(`/chat/groups/${g.id}/messages`, { method: 'POST', body: { command_id: job.commandId, body, favorite: job.favorite, reply_to: job.reply?.id || 0, media, retry: job.tries++ > 0 || undefined } })
         if (st.destroyed) return job.settle()
         if (!active() || permission !== permissionRevision) return
         const message = latestMessage(saved, null, started)
@@ -11626,18 +11647,14 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
   const favoriteBoard = async anchor => {
     const {openChatFavorites}=await import('/chat-favorites.js?v=472f7fbf')
     if(st.destroyed||!scroller.isConnected)return
-    openChatFavorites(anchor,{h,icon,api,openPop,closePop,toast,onRemoval,blurAll:()=>S.blurAll,view:(media)=>{const item={...media,u:mediaUrl(media.u),...(media.v?{v:mediaUrl(media.v)}:{}),...(media.o?{o:mediaUrl(media.o)}:{})};openViewer({id:-1,image:item.u,images:[item],image_count:1,title:'消息收藏',seen_at:1},0,{doc})},send:async job=>{
-      if(!active()||!scroller.isConnected)throw Error('聊天窗口已关闭')
-      const permission = permissionRevision
-      job.prepared ||= await api(`/chat/favorites/${job.id}/prepare`,{method:'POST',body:{nonce:job.nonce}})
-      if(!active()||!scroller.isConnected||permission!==permissionRevision)throw Error('聊天窗口已关闭')
-      const started = deliveryRevision
-      const {message:saved}=await api(`/chat/groups/${g.id}/messages`,{method:'POST',body:{...job.prepared,command_id:job.nonce,retry:job.tries++>0}})
-      if(!active()||permission!==permissionRevision)return
-      const message = latestMessage(saved, null, started)
-      const follow=st.stick&&!st.followPaused&&nearBottom()&&!histEl
-      if(histEl||st.after){closeHist();await latestAfterSend()}
-      else {add([message],'live',false,null,st.realtimeLive);if(follow)toBottom();else drawDown()}
+    const permission = permissionRevision
+    openChatFavorites(anchor,{h,icon,api,openPop,closePop,onRemoval,blurAll:()=>S.blurAll,view:(media)=>{const item={...media,u:mediaUrl(media.u),...(media.v?{v:mediaUrl(media.v)}:{}),...(media.o?{o:mediaUrl(media.o)}:{})};openViewer({id:-1,image:item.u,images:[item],image_count:1,title:'消息收藏',seen_at:1},0,{doc})},insert:(id,detail)=>{
+      if(!active()||st.lost||!scroller.isConnected||permission!==permissionRevision)throw Error('聊天窗口已关闭')
+      if(st.editing)throw Error('请先结束消息编辑')
+      if(detail.media.length)att.addFavorite(id,detail)
+      closePop()
+      if(detail.body)insertAtCursor(ta,detail.body)
+      else ta.focus({preventScroll:true})
     }})
   }
   const compose = S.me
@@ -12826,7 +12843,7 @@ function chatMenu(m, pane, e) {
     videoIndex >= 0 && pane.gallery && item('放大播放', 'zoom', () => { host?.querySelector(`[data-video][data-mi="${videoIndex}"] video`)?.pause(); pane.gallery(m, videoIndex) }),
     m.body && item('+1 复读', 'plus', () => pane.send?.(m.body)),
     S.me&&!m.deleted&&!m.redpack&&!m.system_kind&&item('收藏消息','bookmark',async()=>{
-      try{await api(`/chat/messages/${m.id}/favorite`,{method:'POST'});toast('已收藏，可从输入框的收藏按钮快捷发送','ok')}
+      try{await api(`/chat/messages/${m.id}/favorite`,{method:'POST'});toast('已收藏，可从输入框的收藏按钮预览和填入','ok')}
       catch(error){toast(error.message,'err')}
     }),
     item('回应', 'rocket', () => boostPrompt(m, pane, anchor)),

@@ -15,6 +15,11 @@ const fullHistoryRead=`cm.full_history_read=1 AND cm.group_id NOT IN (${[...ANON
  AND NOT EXISTS (SELECT 1 FROM chat_bans ban WHERE ban.group_id=cm.group_id AND ban.user_id=cm.user_id)`
 export const CHAT_READ_SINCE=`CASE WHEN ${fullHistoryRead} THEN 0 ELSE cm.joined_at END`
 export const CHAT_READ_FLOOR=`CASE WHEN ${fullHistoryRead} THEN 0 ELSE ${CHAT_HISTORY_FLOOR} END`
+// 收藏与链接预览直接查消息 m，在 SQL 执行时应用与 memberAccess 相同的匿名窗口。
+export function anonHistorySql(c:C) {
+ return seesAnonGroup(c.env,c.get('user')) ? '1'
+  : `(m.group_id NOT IN (${[...ANON_GROUP_IDS].join(',')}) OR m.created_at>=unixepoch()-${ANON_HISTORY_SECONDS})`
+}
 export type ChatGroup={real_joined_at?:number;id:number;name:string;is_default:number;created_at:number;joined_at:number;history_floor:number;last_read:number|null;away_from:number|null;is_abyss?:number}
 export type ChatHistoryBoundary=Pick<ChatGroup,'joined_at'|'history_floor'>
 export function assertChatHistory(g:ChatHistoryBoundary,id:number,createdAt:number){

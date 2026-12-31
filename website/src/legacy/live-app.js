@@ -70,7 +70,7 @@ import { authEmail } from '../routes/auth-email'
 import { authGoogle } from '../routes/auth-google'
 import { authLinuxdo } from '../routes/auth-linuxdo'
 import { avatarSettings } from '../routes/avatar'
-import { favoriteSendGuard, version } from '../routes/chat-favorites'
+import { favoriteAccess, favoriteSendGuard, version } from '../routes/chat-favorites'
 import { dm } from '../routes/dm'
 import { validId as validId$1 } from '../routes/farm-leases'
 import { farm } from '../routes/farm'
@@ -13420,8 +13420,8 @@ async function createChatMessage(c, u, g, command) {
 	const botCommandBody = body;
 	body = body.replace(/\r/g, "").trim().slice(0, CHAT_BODY_MAX);
 	if (!body && !file && !media.length) fail(400, "说点什么吧");
-	// 匿名群：引用名字、站长 @ 的真名按对外身份重写；「@角色名」解析成真实成员（复读口令、收藏快捷发送不含引用，不受影响）
-	if (!favoriteGuard) body = (await rewriteOutgoing(c, g.id, body)).slice(0, CHAT_BODY_MAX);
+	// 收藏附件的配文也能编辑和引用，统一按目标群的对外身份重写。
+	body = (await rewriteOutgoing(c, g.id, body)).slice(0, CHAT_BODY_MAX);
 	const mentioned = abyss ? [] : await mentionTargets(db, g.id, body);
 	let key = null;
 	let legacyUpload = null;
@@ -17368,11 +17368,6 @@ var chatRetentionRoutes = (() => {
   }
 
   // src/routes/chat-favorites.ts
-  var access = `m.deleted=0 AND m.redpack_id IS NULL AND m.system_kind IS NULL
- AND NOT EXISTS(SELECT 1 FROM chat_redpacks p WHERE p.message_id=m.id)
- AND EXISTS(SELECT 1 FROM chat_members cm WHERE cm.user_id=?1 AND cm.group_id=m.group_id
- AND m.created_at>=cm.joined_at AND m.id>=${CHAT_HISTORY_FLOOR})
- AND NOT EXISTS(SELECT 1 FROM chat_bans b WHERE b.user_id=?1 AND b.group_id=m.group_id)`;
   function idOf(c) {
     const id = Number(c.req.param("id"));
     if (!Number.isSafeInteger(id) || id < 1) fail(400, "\u6536\u85CF\u7F16\u53F7\u65E0\u6548");
@@ -17390,17 +17385,16 @@ var chatRetentionRoutes = (() => {
   }
   async function source(c, uid, id, owned = false) {
     const row = await c.env.DB.prepare(`SELECT m.id,m.body,m.media,m.image_key,m.width,m.height,m.created_at FROM chat_messages m
- WHERE m.id=?2 AND ${access}${owned ? " AND EXISTS(SELECT 1 FROM chat_message_favorites f WHERE f.user_id=?1 AND f.message_id=m.id)" : ""}`).bind(uid, id).first();
+ WHERE m.id=?2 AND ${favoriteAccess(c)}${owned ? " AND EXISTS(SELECT 1 FROM chat_message_favorites f WHERE f.user_id=?1 AND f.message_id=m.id)" : ""}`).bind(uid, id).first();
     if (!row || sharedPacket(row.body)) fail(404, "\u6765\u6E90\u6D88\u606F\u5DF2\u4E0D\u53EF\u4F7F\u7528");
     return row;
   }
-  var version = (m) => sha2562(JSON.stringify([m.body, m.media, m.image_key]));
   var chatFavorites = new Hono2();
   chatFavorites.get("/api/chat/favorites", async (c) => {
     const u = needUser(c), cursor = c.req.query("before") || "", parts = cursor.split(":").map(Number);
     if (cursor && (parts.length !== 2 || parts.some((n) => !Number.isSafeInteger(n) || n < 1))) fail(400, "\u5206\u9875\u4F4D\u7F6E\u65E0\u6548");
     const rows = await c.env.DB.prepare(`SELECT m.id,m.body,m.media,m.image_key,m.width,m.height,m.created_at,f.created_at AS saved_at,
- CASE WHEN ${access} THEN 1 ELSE 0 END AS available FROM chat_message_favorites f JOIN chat_messages m ON m.id=f.message_id
+ CASE WHEN ${favoriteAccess(c)} THEN 1 ELSE 0 END AS available FROM chat_message_favorites f JOIN chat_messages m ON m.id=f.message_id
  WHERE f.user_id=?1 ${cursor ? "AND (f.created_at,f.message_id)<(?2,?3)" : ""}
  ORDER BY f.created_at DESC,f.message_id DESC LIMIT 21`).bind(u.id, ...cursor ? parts : []).all();
     const page = rows.results.slice(0, 20), last = page.at(-1);
@@ -17428,13 +17422,13 @@ var chatRetentionRoutes = (() => {
       ...it.b ? { b: 1 } : {}
     });
     c.header("Cache-Control", "no-store");
-    return c.json({ media, version: await version(m) });
+    return c.json({ body: currentDrawShare(m.body), preview: drawSharePreview(m.body), media, version: await version(m) });
   });
   chatFavorites.post("/api/chat/messages/:id/favorite", async (c) => {
     const u = needUser(c), id = idOf(c), m = await source(c, u.id, id);
     mediaOf(m);
     const saved = await c.env.DB.prepare(`INSERT INTO chat_message_favorites(user_id,message_id,created_at)
- SELECT ?1,m.id,?3 FROM chat_messages m WHERE m.id=?2 AND ${access} AND m.body=?4 AND m.media IS ?5 AND m.image_key IS ?6
+ SELECT ?1,m.id,?3 FROM chat_messages m WHERE m.id=?2 AND ${favoriteAccess(c)} AND m.body=?4 AND m.media IS ?5 AND m.image_key IS ?6
  AND ((SELECT COUNT(*) FROM chat_message_favorites WHERE user_id=?1)<100 OR EXISTS(SELECT 1 FROM chat_message_favorites WHERE user_id=?1 AND message_id=?2))
  ON CONFLICT(user_id,message_id) DO UPDATE SET created_at=excluded.created_at RETURNING message_id`).bind(u.id, id, now(), m.body, m.media, m.image_key).first();
     if (!saved) fail(409, "\u6536\u85CF\u5DF2\u8FBE100\u6761\u6216\u6765\u6E90\u5DF2\u53D8\u5316\uFF0C\u8BF7\u6574\u7406\u6536\u85CF\u540E\u91CD\u8BD5");

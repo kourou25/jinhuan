@@ -1,7 +1,7 @@
 import {Hono} from 'hono'
 import type {C, Ctx} from '../types'
 import {needUser} from '../services/auth'
-import {CHAT_HISTORY_FLOOR} from '../services/chat-access'
+import {anonHistorySql,CHAT_HISTORY_FLOOR} from '../services/chat-access'
 import {jsonBody,fail} from '../lib/http'
 import {now} from '../lib/time'
 import {sha256} from '../lib/crypto'
@@ -11,7 +11,9 @@ import {storeUpload,uploadNonce} from '../services/upload-operations'
 import {currentDrawShare,drawSharePreview} from '../../public/draw-card-embed.js'
 
 type Source={id:number;body:string;media:string|null;image_key:string|null;width:number|null;height:number|null;created_at:number}
-const access=`m.deleted=0 AND m.redpack_id IS NULL AND m.system_kind IS NULL
+// 旧入口、列表、详情、附件准备与最终发送事务共用这一条件。
+export const favoriteAccess=(c:C)=>`m.deleted=0 AND m.redpack_id IS NULL AND m.system_kind IS NULL
+ AND ${anonHistorySql(c)}
  AND NOT EXISTS(SELECT 1 FROM chat_redpacks p WHERE p.message_id=m.id)
  AND EXISTS(SELECT 1 FROM chat_members cm WHERE cm.user_id=?1 AND cm.group_id=m.group_id
  AND m.created_at>=cm.joined_at AND m.id>=${CHAT_HISTORY_FLOOR})
@@ -25,7 +27,7 @@ function mediaOf(m:Source):Media[]{
 }
 async function source(c:C,uid:number,id:number,owned=false){
  const row=await c.env.DB.prepare(`SELECT m.id,m.body,m.media,m.image_key,m.width,m.height FROM chat_messages m
- WHERE m.id=?2 AND ${access}${owned?' AND EXISTS(SELECT 1 FROM chat_message_favorites f WHERE f.user_id=?1 AND f.message_id=m.id)':''}`).bind(uid,id).first<Source>()
+ WHERE m.id=?2 AND ${favoriteAccess(c)}${owned?' AND EXISTS(SELECT 1 FROM chat_message_favorites f WHERE f.user_id=?1 AND f.message_id=m.id)':''}`).bind(uid,id).first<Source>()
  if(!row||sharedPacket(row.body))fail(404,'来源消息已不可使用')
  return row!
 }
@@ -33,11 +35,13 @@ export const version=(m:Source)=>sha256(JSON.stringify([m.body,m.media,m.image_k
 // 最终发送事务再次核验来源，覆盖 prepare 到实际提交之间的编辑/撤回/取消收藏。
 export async function favoriteSendGuard(c:C,uid:number,raw:unknown,body:string){
  if(raw===undefined)return null
- const data=raw as {id?:unknown;version?:unknown},id=Number(data?.id)
+ const data=raw as {id?:unknown;version?:unknown;editedCaption?:boolean},id=Number(data?.id)
  if(!data||!Number.isSafeInteger(id)||id<1||typeof data.version!=='string')fail(400,'收藏发送标识无效')
  const m=await source(c,uid,id,true)
- if(data.version!==await version(m)||body!==currentDrawShare(m.body))fail(409,'来源消息已变化，请重新打开收藏')
- return c.env.DB.prepare(`SELECT json(CASE WHEN EXISTS(SELECT 1 FROM chat_messages m WHERE m.id=?2 AND ${access}
+ // 附件的配文可在输入框修改，原消息和附件仍须通过版本及事务校验。
+ const editedCaption=data.editedCaption===true&&mediaOf(m).length>0
+ if(data.version!==await version(m)||(!editedCaption&&body!==currentDrawShare(m.body)))fail(409,'来源消息已变化，请重新打开收藏')
+ return c.env.DB.prepare(`SELECT json(CASE WHEN EXISTS(SELECT 1 FROM chat_messages m WHERE m.id=?2 AND ${favoriteAccess(c)}
  AND m.body=?3 AND m.media IS ?4 AND m.image_key IS ?5
  AND EXISTS(SELECT 1 FROM chat_message_favorites f WHERE f.user_id=?1 AND f.message_id=m.id))
  THEN 'true' ELSE 'favorite_source_changed' END)`).bind(uid,id,m.body,m.media,m.image_key)
@@ -47,7 +51,7 @@ chatFavorites.get('/api/chat/favorites',async c=>{
  const u=needUser(c),cursor=c.req.query('before')||'',parts=cursor.split(':').map(Number)
  if(cursor&&(parts.length!==2||parts.some(n=>!Number.isSafeInteger(n)||n<1)))fail(400,'分页位置无效')
  const rows=await c.env.DB.prepare(`SELECT m.id,m.body,m.media,m.image_key,m.width,m.height,f.created_at,
- CASE WHEN ${access} THEN 1 ELSE 0 END AS available FROM chat_message_favorites f JOIN chat_messages m ON m.id=f.message_id
+ CASE WHEN ${favoriteAccess(c)} THEN 1 ELSE 0 END AS available FROM chat_message_favorites f JOIN chat_messages m ON m.id=f.message_id
  WHERE f.user_id=?1 ${cursor?'AND (f.created_at,f.message_id)<(?2,?3)':''}
  ORDER BY f.created_at DESC,f.message_id DESC LIMIT 21`).bind(u.id,...(cursor?parts:[])).all<Source&{created_at:number;available:number}>()
  const page=rows.results.slice(0,20),last=page.at(-1)
@@ -65,13 +69,13 @@ chatFavorites.get('/api/chat/favorites/:id/media',async c=>{
   u:`/img/${it.p??it.k}`,w:it.w,h:it.h,...(it.p?{v:`/img/${it.k}`} : {}),...(it.kind?{k:it.kind}:{}),...(it.o?{o:`/img/${it.o}`} : {}),...(it.b?{b:1}:{}),
  })
  c.header('Cache-Control','no-store')
- return c.json({media,version:await version(m)})
+ return c.json({body:currentDrawShare(m.body),preview:drawSharePreview(m.body),media,version:await version(m)})
 })
 chatFavorites.post('/api/chat/messages/:id/favorite',async c=>{
  const u=needUser(c),id=idOf(c),m=await source(c,u.id,id)
  mediaOf(m)
  const saved=await c.env.DB.prepare(`INSERT INTO chat_message_favorites(user_id,message_id,created_at)
- SELECT ?1,m.id,?3 FROM chat_messages m WHERE m.id=?2 AND ${access} AND m.body=?4 AND m.media IS ?5 AND m.image_key IS ?6
+ SELECT ?1,m.id,?3 FROM chat_messages m WHERE m.id=?2 AND ${favoriteAccess(c)} AND m.body=?4 AND m.media IS ?5 AND m.image_key IS ?6
  AND ((SELECT COUNT(*) FROM chat_message_favorites WHERE user_id=?1)<100 OR EXISTS(SELECT 1 FROM chat_message_favorites WHERE user_id=?1 AND message_id=?2))
  ON CONFLICT(user_id,message_id) DO UPDATE SET created_at=excluded.created_at RETURNING message_id`).bind(u.id,id,now(),m.body,m.media,m.image_key).first()
  if(!saved)fail(409,'收藏已达100条或来源已变化，请整理收藏后重试')
