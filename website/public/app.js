@@ -87,7 +87,7 @@ import {gameReporter,openDodge52,openShipIt,mountGameBoard} from '/chat-game-boa
 import {createChatReadQueue,createChatRealtime,createChatShadowSampler,isChatCursor} from '/chat-realtime.js?v=69059860'
 import {chatRpcRoute} from '/chat-rpc-routes.js?v=472f7fbf'
 import { socialCards } from '/social-preview.js?v=1ae4abea'
-import { socialLink,socialLinks,socialMessageText,canSocialPost,isOfficialEmbed,sameSiteHost } from '/social-links.js?v=ebf3adea'
+import { socialLink,socialLinks,socialMessageText,canSocialPost,isOfficialEmbed,sameSiteHost,isDropFilePath } from '/social-links.js?v=ebf3adea'
 import { PERSONAL_TITLES as LEGACY_PERSONAL_TITLES } from '/personal-catalog.js?v=472f7fbf'
 import { PERSONAL_V2_TITLES } from '/personal-v2-catalog.js?v=472f7fbf'
 import {mediaUrl,deferChatImage,beginChatMessageFetch} from '/chat-media-load.js?v=472f7fbf'
@@ -12192,7 +12192,7 @@ function bodyImgUrl(body) {
     try { u = new URL(raw, location.origin) } catch { continue }
     const ok = /\.(png|jpe?g|gif|webp)$/i.test(u.pathname)
       || (LD_HOST.test(u.hostname) && /^\/(uploads|original|optimized)\//.test(u.pathname))
-    if (!ok || !/^https?:$/.test(u.protocol) || sameSiteHost(u.hostname, location.hostname)) continue
+    if (!ok || !/^https?:$/.test(u.protocol) || sameSiteHost(u.hostname, location.hostname) || isDropFilePath(u)) continue
     return { url: u.href, only: text.trim() === m[0].trim() }
   }
   return null

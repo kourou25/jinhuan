@@ -59,9 +59,37 @@ export function bilibiliLinks(text) {
   return [...links.values()]
 }
 
+// 寄存柜（drop.lafi.sh）的文件链接：聊天里显示成卡片，点开后在嵌入页里预览。
+// 只认要登录才能看的 /f/；/s/ 公开链接按次计数，仍走普通链接摘要。
+export const DROP_ORIGIN = 'https://drop.lafi.sh'
+const DROP_HOST = new URL(DROP_ORIGIN).hostname
+// /f/ 下的文件只允许主动打开。即使带有标点或图片后缀，也不自动抓取摘要或直链图。
+export function isDropFilePath(url) {
+  return url.hostname.replace(/\.$/, '') === DROP_HOST && url.pathname.startsWith('/f/')
+}
+
+export function dropLink(input) {
+  let url
+  try { url = new URL(input) } catch { return null }
+  const id = url.origin === DROP_ORIGIN && !url.username && !url.password && input.length <= 2048 &&
+    url.pathname.match(/^\/f\/([A-Za-z0-9_-]{4,64})\/?$/)
+  return id ? { provider: 'drop', id: id[1], url: `${DROP_ORIGIN}/f/${id[1]}`, embedUrl: `${DROP_ORIGIN}/embed/${id[1]}` } : null
+}
+
+export function dropLinks(text) {
+  const links = new Map()
+  for (const [address] of text.matchAll(/https:\/\/[^\s<>"'`）)\]】、，。；！？;]+/g)) {
+    const link = dropLink(address)
+    if (link) links.set(link.id, link)
+    if (links.size === 2) break
+  }
+  return [...links.values()]
+}
+
 export function webPreviewLink(input) {
   let url
   try { url = new URL(input) } catch { return null }
+  if (isDropFilePath(url)) return null
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port || input.length > 2048 ||
       !url.hostname.includes('.') || !/[a-z]/i.test(url.hostname) || !/^[a-z0-9.-]+$/i.test(url.hostname)) return null
   url.hash = ''

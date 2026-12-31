@@ -1,9 +1,9 @@
 import {Hono} from 'hono'
 import type {Ctx,C} from '../types'
 import {needUser} from '../services/auth'
-import {CHAT_READ_FLOOR,CHAT_READ_SINCE} from '../services/chat-access'
+import {anonHistorySql,CHAT_READ_FLOOR,CHAT_READ_SINCE} from '../services/chat-access'
 import {fail} from '../lib/http'
-import {bilibiliLinks,socialLinks,socialCaption,webPreviewLinks,type WebPreviewLink} from '../../public/social-links.js'
+import {bilibiliLinks,dropLinks,socialLinks,socialCaption,webPreviewLinks,type WebPreviewLink} from '../../public/social-links.js'
 import {fetchPreview} from '../services/social-preview'
 import {fetchXMedia} from '../services/social-x'
 import {douyinMediaUrl} from '../services/social-douyin'
@@ -13,6 +13,7 @@ import {fetchSocialVideo,SocialVideoError} from '../services/social-video'
 import {postShareLink} from '../services/social-post'
 import {fetchWebLinkCover,fetchWebLinkPreview} from '../services/web-link-preview'
 import {EXT_SAFE_HEADERS} from '../services/ext-proxy'
+import {dropViewToken} from '../services/drop-view'
 const failedMedia=new Map<string,number>()
 export async function socialMediaResponse(c:C,url:string,kind:'image'|'video',provider='x',alternates:string[]=[]){
  const allowed=provider==='douyin'?douyinMediaUrl:provider==='weibo'?weiboMediaUrl:provider==='instagram'?instagramMediaUrl:undefined
@@ -52,11 +53,13 @@ const takePreviewQuota=(limits:Map<number,{at:number;n:number}>, id:number)=>{
  limit.n++;limits.set(id,limit)
 }
 export const socialPreview=new Hono<Ctx>()
-async function sourceMessage(c:C){
+async function sourceMessage(c:C,drop=false){
  const u=needUser(c),id=Number(c.req.param('id')),index=Number(c.req.query('index')||0)
  if(!Number.isSafeInteger(id)||id<=0||!Number.isInteger(index)||index<0||index>1)fail(400,'预览来源无效')
  const row=await c.env.DB.prepare(`SELECT m.body FROM chat_messages m JOIN chat_members cm ON cm.group_id=m.group_id AND cm.user_id=?
   WHERE m.id=? AND m.deleted=0 AND (m.redpack_id IS NULL) AND m.created_at>=${CHAT_READ_SINCE} AND m.id>=${CHAT_READ_FLOOR}
+  AND ${anonHistorySql(c)}
+  ${drop?`AND m.system_kind IS NULL AND NOT EXISTS(SELECT 1 FROM chat_group_policy p WHERE p.group_id=m.group_id AND p.kind='abyss')`:''}
   AND NOT EXISTS(SELECT 1 FROM chat_bans b WHERE b.group_id=m.group_id AND b.user_id=cm.user_id)`).bind(u.id,id).first<{body:string}>()
  if(!row)fail(404,'来源消息已不可查看')
  return {u,body:row!.body,index}
@@ -89,6 +92,23 @@ socialPreview.get('/api/chat/messages/:id/preview/bilibili',async c=>{
  const link=bilibiliLinks(body)[index]
  if(!link?.short)fail(400,'该消息没有可解析的 B 站短链')
  return c.json(await cachedSocialPreview(c,u,link))
+})
+// 寄存柜文件的查看凭证：来源消息看得到才签，只能打开消息里的那个文件，几分钟后失效。
+const dropLimits=new Map<number,{at:number;n:number}>()
+socialPreview.get('/api/chat/messages/:id/preview/drop',async c=>{
+ c.header('Cache-Control','no-store')
+ const {u,body,index}=await sourceMessage(c,true)
+ const file=c.req.query('file')
+ if(!file)fail(400,'请选择寄存柜文件')
+ const link=dropLinks(body)[index]
+ if(!link)fail(400,'该消息没有寄存柜文件')
+ if(file!==link.id)fail(409,'寄存柜文件已变化，请刷新消息')
+ // 点开前只核对可见性。嵌入页请求凭证时，再从当前正文核对文件和权限。
+ if(c.req.query('check')==='1')return c.json({file:link.id})
+ takePreviewQuota(dropLimits,u.id)
+ const token=await dropViewToken(c.env,{issuer:c.env.OAUTH_ISSUER||new URL(c.req.url).origin,uid:u.id,file:link!.id})
+ if(!token)fail(503,'寄存柜预览暂不可用')
+ return c.json({token,file:link!.id})
 })
 async function webLinkSource(c:C){
  const {u,body,index}=await sourceMessage(c)

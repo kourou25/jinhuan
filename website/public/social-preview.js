@@ -1,4 +1,4 @@
-import {bilibiliLink,bilibiliLinks,socialLinks,canSocialPost,socialCaption,webPreviewLinks} from './social-links.js?v=ebf3adea'
+import {bilibiliLink,bilibiliLinks,socialLinks,canSocialPost,socialCaption,webPreviewLinks,dropLinks,DROP_ORIGIN} from './social-links.js?v=ebf3adea'
 
 function bilibiliChatCards(message, { h, api, onRemoval }, available) {
   return bilibiliLinks(message.body || '').slice(0, available).map((link, index) => {
@@ -36,6 +36,89 @@ function bilibiliChatCards(message, { h, api, onRemoval }, available) {
       observer.observe(card)
     }
     onRemoval(card, () => { observer?.disconnect(); abort?.abort(); area.replaceChildren() })
+    return card
+  })
+}
+
+// 点击后先核对消息，嵌入页再按需申请一次短时凭证。外部文件始终留在跨源框架内。
+function dropCards(message, { h, api, onRemoval }, available) {
+  return dropLinks(message.body || '').slice(0, available).map((link, index) => {
+    const card = h('section', { class: 'cm-social cm-drop', 'aria-label': '寄存柜文件' })
+    const status = h('p', { class: 'cm-social-status', role: 'status' })
+    const button = h('button', { type: 'button', class: 'btn btn-primary sm', 'aria-expanded': 'false', onclick: toggle }, '点开预览')
+    const fallback = h('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer', referrerpolicy: 'no-referrer' },
+      '在 ' + new URL(DROP_ORIGIN).host + ' 打开 ↗')
+    card.append(h('div', { class: 'cm-drop-head' },
+      h('div', { class: 'cm-drop-copy' }, h('strong', {}, '寄存柜文件'), fallback), button), status)
+
+    let controller, frame, timer
+    function close(text = '') {
+      clearTimeout(timer)
+      controller?.abort()
+      controller = null
+      frame?.remove()
+      frame = null
+      card.classList.remove('is-open')
+      button.textContent = '点开预览'
+      button.setAttribute('aria-expanded', 'false')
+      status.textContent = text
+    }
+    async function toggle() {
+      if (controller) return close()
+      const view = card.ownerDocument.defaultView
+      if (!view || view.location.origin === DROP_ORIGIN) return close('请在寄存柜打开文件')
+      controller = new AbortController()
+      const { signal } = controller
+      const current = () => !signal.aborted && card.isConnected
+      const path = `/chat/messages/${message.id}/preview/drop?index=${index}&file=${encodeURIComponent(link.id)}`
+      const failed = error => {
+        if (!current()) return
+        if ([400, 403, 404, 409].includes(error.status)) {
+          fallback.hidden = true
+          return close('消息已变化或无权查看，请刷新消息')
+        }
+        close(fallback.hidden ? '无法确认访问权限，请稍后重试' : '预览暂不可用，可在寄存柜打开')
+      }
+      button.textContent = '取消'
+      status.textContent = '正在检查文件…'
+      timer = setTimeout(() => close('预览超时，请稍后重试'), 15000)
+      try {
+        const check = await api(path + '&check=1', { signal, cache: 'no-store' })
+        if (!current()) return
+        if (check.file !== link.id) return failed({ status: 409 })
+        fallback.hidden = false
+        let requested = false
+        const receive = async event => {
+          if (!current() || !frame?.isConnected || event.source !== frame.contentWindow ||
+              event.origin !== DROP_ORIGIN || event.data?.file !== link.id) return
+          if (event.data.type === 'drop:login') return close('请在寄存柜登录后查看')
+          if (event.data.type !== 'drop:need-token' || requested) return
+          requested = true
+          try {
+            const { file, token } = await api(path, { signal, cache: 'no-store' })
+            if (!current() || !frame?.isConnected || event.source !== frame.contentWindow) return
+            if (file !== link.id) return failed({ status: 409 })
+            if (typeof token !== 'string' || !token) return failed({})
+            event.source.postMessage({ type: 'drop:token', file, token }, DROP_ORIGIN)
+            clearTimeout(timer)
+            status.textContent = ''
+          } catch (error) { failed(error) }
+        }
+        view.addEventListener('message', receive, { signal })
+        // 保留对方的真实来源以校验 postMessage，禁止弹窗、顶层跳转和全屏。
+        frame = h('iframe', {
+          title: '寄存柜文件预览', sandbox: 'allow-scripts allow-same-origin',
+          referrerpolicy: 'no-referrer', credentialless: true,
+          src: link.embedUrl + '?theme=' + (card.ownerDocument.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'),
+        })
+        status.textContent = '正在加载外部预览…'
+        button.textContent = '收起预览'
+        button.setAttribute('aria-expanded', 'true')
+        card.classList.add('is-open')
+        card.append(frame)
+      } catch (error) { failed(error) }
+    }
+    onRemoval(card, () => close())
     return card
   })
 }
@@ -174,6 +257,7 @@ export function socialCards(message,{h,api,onRemoval,onPost,onOpenMedia,renderVi
  })
  if(!post){
   cards.push(...bilibiliChatCards(message, { h, api, onRemoval }, 2-cards.length))
+  cards.push(...dropCards(message, { h, api, onRemoval }, 2-cards.length))
   cards.push(...webLinkCards(message, { h, api, onRemoval, imageLink }, 2-cards.length))
  }
  return cards
