@@ -164,6 +164,7 @@ import { claimUploadKeys, cleanupUploads, commitUploadContent, storeUpload } fro
 import { pushChatMessage, pushRxSoon, runWebPush } from '../services/web-push'
 import { RX_JOIN, markAllRxSeen, markRxRead, markRxSeen, rxEnabled, rxRefresh, rxVisible } from '../services/chat-rx'
 import { ACTIVITY_REWARDS, activityReward } from '../shared/activity-rewards'
+import { chatClientTag, chatClientFields } from '../shared/chat-client'
 import { cleanDeco, decoOf } from '../shared/deco'
 import { FARM_BADGES, farmBadgeProgress } from '../shared/farm-badges'
 import { GUESS_REWARDS, guessReward } from '../shared/guess-rewards'
@@ -12361,6 +12362,7 @@ app.delete("/api/comments/:id", async (c) => {
 var CHAT_PAGE = 40;
 var CHAT_BODY_MAX = 2e3;
 var CHAT_FIELDS = `x.*, u.username, CASE WHEN x.system_kind='chat_bot' THEN COALESCE(u.nick,u.name) ELSE u.name END AS name, u.avatar, u.trust_level, u.is_admin, u.fancy, u.deco,
+  x.group_id IN (SELECT group_id FROM chat_group_policy WHERE kind='abyss') AS is_abyss,
   (SELECT v.visits FROM abyss_chat a JOIN abyss_chat_visits v ON v.user_id=x.user_id
     WHERE a.group_id=x.group_id AND a.day=(unixepoch()+28800)/86400 AND v.last_day=a.day) AS abyss_visits,
   (SELECT v.identity_slot FROM abyss_chat a JOIN abyss_chat_visits v ON v.user_id=x.user_id
@@ -12548,6 +12550,7 @@ async function decorateMsgsRaw(c, rows, shared) {
 			id: m.id,
 			_uid: m.user_id,
 			group_id: m.group_id,
+			...(!m.deleted && !m.system_kind && !m.is_abyss && !isAnonGroup(m.group_id) ? chatClientFields(m.client_tag) : {}),
 			deleted: !!m.deleted,
 			system_kind: m.system_kind ?? null,
 			system_ref: m.system_ref ?? null,
@@ -13384,9 +13387,12 @@ async function createChatMessage(c, u, g, command) {
 	let media = [];
 	let favoriteGuard = null;
 	let botSpace = false;
+	let clientTag = null;
+	const privateIdentity = abyss || !!g.is_abyss || isAnonGroup(g.id);
 	if ((c.req.header("content-type") ?? "").includes("multipart/form-data")) {
 		const form = await c.req.formData();
 		body = currentDrawShare(String(form.get("body") ?? ""));
+		clientTag = chatClientTag(form.get("client_source"), form.get("cli_style"), privateIdentity);
 		botSpace = form.get("bot_space") === "1";
 		replyTo = intIn(form.get("reply_to"), 0, Number.MAX_SAFE_INTEGER, 0);
 		if (rateOn(c) && rate?.last && t - rate.last < 1) fail(429, "慢一点");
@@ -13400,6 +13406,7 @@ async function createChatMessage(c, u, g, command) {
 	} else {
 		const b = await jsonBody(c);
 		body = currentDrawShare(String(b.body ?? ""));
+		clientTag = chatClientTag(b.client_source, b.cli_style, privateIdentity);
 		botSpace = b.bot_space === true;
 		replyTo = intIn(b.reply_to, 0, Number.MAX_SAFE_INTEGER, 0);
 		const m0 = Array.isArray(b.media) ? b.media[0] : void 0;
@@ -13459,14 +13466,16 @@ async function createChatMessage(c, u, g, command) {
 	}] : [];
 	const botEvent = abyss ? null : botCommandInsert(db, g.id, botCommandBody, t, !!c.env.CHAT_BOT_WEBHOOK_KEY, new URL(c.req.url).origin);
 	const shared = abyss ? null : sharedPacket(body);
+	// 旧库升级到 0282 之前按原格式发送。只在有标记时查列，不能失败后重放附件或发送事务。
+	if (clientTag && !await db.prepare("SELECT 1 FROM pragma_table_info('chat_messages') WHERE name='client_tag'").first()) clientTag = null;
 	const beforeMessage = [
 		...command ? [beginChatCommand(db, u.id, g, command, t)] : [],
 		...favoriteGuard ? [favoriteGuard] : []
 	];
 	const committed = await commitUploadContent(db, u.id, legacyUpload ? [legacyUpload] : mediaKeys(media), [
 		...beforeMessage,
-		db.prepare(`INSERT INTO chat_messages (group_id, user_id, body, image_key, width, height, media, reply_to, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(g.id, u.id, body, key, key ? dims.w || null : null, key ? dims.h || null : null, mediaJson, replyTo || null, t, t),
+		db.prepare(`INSERT INTO chat_messages (group_id, user_id, body, image_key, width, height, media, reply_to, created_at, updated_at${clientTag ? ", client_tag" : ""})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${clientTag ? ", ?" : ""}) RETURNING id`).bind(g.id, u.id, body, key, key ? dims.w || null : null, key ? dims.h || null : null, mediaJson, replyTo || null, t, t, ...clientTag ? [clientTag] : []),
 		...command ? [finishChatCommand(db, u.id, command)] : [],
 		...(botEvent?.statements ?? []),
 		...(abyss?[]:chatRoadStatements(db, null, body, roadAttachments, t)),
@@ -14168,7 +14177,7 @@ app.delete("/api/chat/messages/:id", async (c) => {
 	if (["chat_poll","chat_rollcall"].includes(m.system_kind)) fail(409,"群活动公告不能撤回，请在侧栏结束活动");
 	if (m.redpack_id || sharedPacket(m.body) || await c.env.DB.prepare("SELECT 1 FROM chat_redpacks WHERE message_id=?").bind(m.id).first()) return chatPacketMutationConflict(c, command, "红包发出后不能撤回，领取和发放记录将保留");
 	const writes = [
-		db.prepare("UPDATE chat_messages SET deleted = 1, body = '', updated_at = ? WHERE id = ?").bind(t, m.id),
+		db.prepare(`UPDATE chat_messages SET deleted = 1, body = '', ${m.client_tag == null ? "" : "client_tag = NULL, "}updated_at = ? WHERE id = ?`).bind(t, m.id),
 		db.prepare("DELETE FROM chat_reactions WHERE message_id = ?").bind(m.id),
 		db.prepare("DELETE FROM chat_boosts WHERE message_id = ?").bind(m.id),
 		db.prepare("UPDATE road_items SET source_hidden = 1, updated_at = ? WHERE source_msg_id = ?").bind(t, m.id),

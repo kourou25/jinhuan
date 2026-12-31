@@ -267,6 +267,8 @@ body.chat-mode #main:has(.gr-open) { max-width:1800px; }
 .cm-msg.cont:hover .cm-side time { opacity: 1; }
 .cm-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .cm-head { display: flex; align-items: center; width:100%; gap: 8px; font-size: 12px; color: var(--text-3); }
+.cm-head > .cm-source { white-space:nowrap; font-size:11px; }
+@media (max-width: 560px) { .cm-head > .cm-source > span { display:none; } }
 .cm-head > time { flex:none; white-space:nowrap; }
 .cm-name { font-size: 14px; font-weight: 600; color: var(--text-2); }
 .cm-name:hover { color: var(--primary); }

@@ -233,6 +233,21 @@ async function api(path, opts = {}) {
   const canUseSocket = chatRealtime && userId && !opts.httpOnly && !(opts.body instanceof FormData)
   const route = canUseSocket ? chatRoute : null
   let body = opts.body, command
+  if (chatRoute?.replay === 'send') {
+    const group = findGroup(chatRoute.group)
+    const share = group && !group.anon && !group.abyss && shareChatSource()
+    // 每次发送按当前账号重新决定，不能把来源留在可复用的表单或草稿里。
+    if (body instanceof FormData) {
+      const copy = new FormData()
+      for (const [name, value] of body) if (name !== 'client_source') copy.append(name, value)
+      if (share) copy.append('client_source', 'web')
+      body = copy
+    } else if (body) {
+      body = { ...body }
+      if (share) body.client_source = 'web'
+      else delete body.client_source
+    }
+  }
   if (route?.replay === 'send') {
     // 人生得意需尽欢旧客户端未附发送编号。在首次派发前补齐，HTTP 补拉沿用同一编号。
     command = body?.command_id ?? chatCommandId()
@@ -10403,7 +10418,7 @@ function chatPane(g, { onHead, onDestroy, targetDocument = document, topBarsTogg
   // 每条消息一行：日期分隔、「以下是新消息」和消息本体包在一起，换的时候整行换。主列表、历史层都用这一个
   const renderRowContent = (view, m, prev) => {
     // 回复别人的消息总是带头像和名字，免得看着像接在上一条后面
-    const cont = prev && !prev.deleted && !m.deleted && !prev.system_kind && !m.system_kind && !m.reply_to && prev.user.id === m.user.id && prev.user.username === m.user.username && m.created_at - prev.created_at < 300 && dayOf(prev.created_at) === dayOf(m.created_at)
+    const cont = prev && !prev.deleted && !m.deleted && !prev.system_kind && !m.system_kind && !m.reply_to && prev.client_source === m.client_source && prev.user.id === m.user.id && prev.user.username === m.user.username && m.created_at - prev.created_at < 300 && dayOf(prev.created_at) === dayOf(m.created_at)
     const kids = []
     if (!prev || dayOf(prev.created_at) !== dayOf(m.created_at)) {
       const lb = dayLabel(dayOf(m.created_at))
@@ -12637,6 +12652,8 @@ function chatMsg(m, { cont, pane, pending } = {}) {
       botMessage && h('span', { class: 'role-tag' }, '机器人'),
       m.user.anon?.owner && h('span', { class: 'role-tag anon-tag', title: '群友看到的身份：' + m.user.anon.series_name }, m.user.anon.name),
       m.anon_at && m.user.anon === null && !botMessage && m.user.id > -1e12 && h('span', { class: 'role-tag anon-tag real', title: '没开匿名' }, '实名'),
+      !botMessage && !m.deleted && !m.system_kind && ['cli', 'web', 'app'].includes(m.client_source) &&
+        h('span', { class: 'cm-source', title: '发送端（客户端自报）' }, '(', h('span', null, 'Love from '), m.client_source.toUpperCase(), ')'),
       h('time', { title: new Date(m.created_at * 1000).toLocaleString('zh-CN', { hour12: false }) }, clock(m.created_at)),
       m.floor && h('span', { class: 'cm-floor' }, m.floor + '楼')),
     ref && h('div', { class: 'cm-ref-row' }, ref),
@@ -12742,7 +12759,7 @@ async function chatDelete(m, pane) {
   const ticket = pane.actionTicket()
   try {
     await api(`/chat/messages/${m.id}`, { method: 'DELETE' })
-    pane.updateFields(m, { deleted: true, body: '', image: null, media: null, reactions: [], can_delete: false, can_edit: false }, ticket)
+    pane.updateFields(m, { deleted: true, body: '', image: null, media: null, client_source: undefined, cli_style: undefined, reactions: [], can_delete: false, can_edit: false }, ticket)
     if (m.mine) pane.recalled(m)
   } catch (e) { toast(e.message, 'err') }
 }
@@ -14493,7 +14510,7 @@ async function groupPanel(g, { outside, section, memberSort = 'online' } = {}) {
         h('p',{class:'muted sm'},'每个账号可置顶一个群，跨设备同步。置顶群排在最前，打开群聊时默认进入。'),
         h('h4',null,'消息通知'),notifyBox,devicePush,
         h('p',{class:'muted sm'},'通知等级只影响当前账号在本群的计数和提醒，跨设备同步。「和我有关」包括 @我、回复我，可在铃铛的提醒设置里分别关闭。'),packetBagReminderSettings(g.id),
-        h('h4',null,'本浏览器的阅读与装扮显示'),h('p',{class:'muted sm'},'下列设置立即生效，仅保存在本浏览器。阅读设置用于全部群聊，装扮屏蔽也用于帖子。'),chatOwnRightSettings(),awaySettings(),chatAutoSettings(),chatLinkSettings(),chatMediaScaleSettings({uid:S.me?.id,h,onRemoval}),decoHideSettings()]},
+        h('h4',null,'本浏览器的阅读与装扮显示'),h('p',{class:'muted sm'},'下列设置立即生效，仅保存在本浏览器。阅读设置用于全部群聊，装扮屏蔽也用于帖子。'),chatOwnRightSettings(),chatSourceSettings(),awaySettings(),chatAutoSettings(),chatLinkSettings(),chatMediaScaleSettings({uid:S.me?.id,h,onRemoval}),decoHideSettings()]},
       {id:'manage',label:'退出与管理',keywords:'退出 退群 解散 删除',nodes:[danger]},
     ]})
     if(section)categories.select(section)
@@ -16629,7 +16646,7 @@ function meSettings(section, initialTrial=null, initialDecoCategory, initialComm
       } }, '保存')))],
     ['blur', '模糊 / 群聊', 'image', () => h('section', { class: 'set-sec' }, h('h3', null, '模糊 / 打码的图'),
       field('点一下的时候', mask, '帖子和打码图片按此设置；群聊模糊媒体始终在原处揭开或恢复，右键可选择放大查看。'),
-      chatOwnRightSettings(), awaySettings(),
+      chatOwnRightSettings(), chatSourceSettings(), awaySettings(),
       chatAutoSettings(), chatLinkSettings())],
     ['other', '其他', 'more', () => h('section', { class: 'set-sec' }, h('h3', null, '其他'),
       h('label', { class: 'set-check' }, dock, '右下角显示悬浮群聊'),
@@ -16665,6 +16682,24 @@ function updateChatOwnRight() {
   }
 }
 window.addEventListener('storage', (e) => { if (e.key === 'chatOwnRight' || e.key === null) updateChatOwnRight() })
+function shareChatSource() {
+  try { return !!S.me?.id && localStorage.getItem('chatSource:' + S.me.id) === 'on' }
+  catch { return false }
+}
+function chatSourceSettings() {
+  if (!S.me?.id) return null
+  const key = 'chatSource:' + S.me.id
+  const input = h('input', { type: 'checkbox', checked: shareChatSource(), onchange: () => {
+    try {
+      if (input.checked) localStorage.setItem(key, 'on')
+      else localStorage.removeItem(key)
+    } catch {
+      input.checked = shareChatSource()
+      toast('无法保存来源设置，请检查浏览器存储权限', 'err')
+    }
+  } })
+  return h('label', { class: 'set-check' }, input, '在新群消息上公开我的发送来源 (Love from WEB)')
+}
 function chatOwnRightSettings() {
   const input = h('input', { type: 'checkbox', checked: chatOwnRight(), onchange: () => {
     localStorage.setItem('chatOwnRight', input.checked ? 'on' : 'off')
