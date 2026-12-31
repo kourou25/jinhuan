@@ -16683,7 +16683,11 @@ function updateChatOwnRight() {
 }
 window.addEventListener('storage', (e) => { if (e.key === 'chatOwnRight' || e.key === null) updateChatOwnRight() })
 function shareChatSource() {
-  try { return !!S.me?.id && localStorage.getItem('chatSource:' + S.me.id) === 'on' }
+  if (!S.me?.id) return false
+  try {
+    const value = localStorage.getItem('chatSource:' + S.me.id)
+    return value === null || value === 'on'
+  }
   catch { return false }
 }
 function chatSourceSettings() {
@@ -16691,8 +16695,7 @@ function chatSourceSettings() {
   const key = 'chatSource:' + S.me.id
   const input = h('input', { type: 'checkbox', checked: shareChatSource(), onchange: () => {
     try {
-      if (input.checked) localStorage.setItem(key, 'on')
-      else localStorage.removeItem(key)
+      localStorage.setItem(key, input.checked ? 'on' : 'off')
     } catch {
       input.checked = shareChatSource()
       toast('无法保存来源设置，请检查浏览器存储权限', 'err')
