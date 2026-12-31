@@ -164,6 +164,7 @@ import { claimUploadKeys, cleanupUploads, commitUploadContent, storeUpload } fro
 import { pushChatMessage, pushRxSoon, runWebPush } from '../services/web-push'
 import { RX_JOIN, markAllRxSeen, markRxRead, markRxSeen, rxEnabled, rxRefresh, rxVisible } from '../services/chat-rx'
 import { ACTIVITY_REWARDS, activityReward } from '../shared/activity-rewards'
+import { chatClientTag, chatClientFields } from '../shared/chat-client'
 import { cleanDeco, decoOf } from '../shared/deco'
 import { FARM_BADGES, farmBadgeProgress } from '../shared/farm-badges'
 import { GUESS_REWARDS, guessReward } from '../shared/guess-rewards'
@@ -12548,6 +12549,7 @@ async function decorateMsgsRaw(c, rows, shared) {
 			id: m.id,
 			_uid: m.user_id,
 			group_id: m.group_id,
+			...(!m.deleted && !m.system_kind && !m.abyss_visits && !isAnonGroup(m.group_id) ? chatClientFields(m.client_tag) : {}),
 			deleted: !!m.deleted,
 			system_kind: m.system_kind ?? null,
 			system_ref: m.system_ref ?? null,
@@ -13384,9 +13386,12 @@ async function createChatMessage(c, u, g, command) {
 	let media = [];
 	let favoriteGuard = null;
 	let botSpace = false;
+	let clientTag = null;
+	const privateIdentity = abyss || isAnonGroup(g.id);
 	if ((c.req.header("content-type") ?? "").includes("multipart/form-data")) {
 		const form = await c.req.formData();
 		body = currentDrawShare(String(form.get("body") ?? ""));
+		clientTag = chatClientTag(form.get("client_source"), form.get("cli_style"), privateIdentity);
 		botSpace = form.get("bot_space") === "1";
 		replyTo = intIn(form.get("reply_to"), 0, Number.MAX_SAFE_INTEGER, 0);
 		if (rateOn(c) && rate?.last && t - rate.last < 1) fail(429, "慢一点");
@@ -13400,6 +13405,7 @@ async function createChatMessage(c, u, g, command) {
 	} else {
 		const b = await jsonBody(c);
 		body = currentDrawShare(String(b.body ?? ""));
+		clientTag = chatClientTag(b.client_source, b.cli_style, privateIdentity);
 		botSpace = b.bot_space === true;
 		replyTo = intIn(b.reply_to, 0, Number.MAX_SAFE_INTEGER, 0);
 		const m0 = Array.isArray(b.media) ? b.media[0] : void 0;
@@ -13465,8 +13471,8 @@ async function createChatMessage(c, u, g, command) {
 	];
 	const committed = await commitUploadContent(db, u.id, legacyUpload ? [legacyUpload] : mediaKeys(media), [
 		...beforeMessage,
-		db.prepare(`INSERT INTO chat_messages (group_id, user_id, body, image_key, width, height, media, reply_to, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(g.id, u.id, body, key, key ? dims.w || null : null, key ? dims.h || null : null, mediaJson, replyTo || null, t, t),
+		db.prepare(`INSERT INTO chat_messages (group_id, user_id, body, image_key, width, height, media, reply_to, created_at, updated_at, client_tag)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(g.id, u.id, body, key, key ? dims.w || null : null, key ? dims.h || null : null, mediaJson, replyTo || null, t, t, clientTag),
 		...command ? [finishChatCommand(db, u.id, command)] : [],
 		...(botEvent?.statements ?? []),
 		...(abyss?[]:chatRoadStatements(db, null, body, roadAttachments, t)),
